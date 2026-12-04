@@ -85,11 +85,13 @@ def fetch_json(
             )
             last_err = exc
             if exc.code in (429, 500, 502, 503, 504) and attempt < max_attempts:
-                wait_s = float(retry_after) if retry_after and retry_after.isdigit() else 2.0**attempt
+                wait_s = (
+                    float(retry_after) if retry_after and retry_after.isdigit() else 2.0**attempt
+                )
                 time.sleep(min(wait_s, 15.0))
                 continue
             raise
-        except Exception as exc:  # noqa: BLE001
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
             latency_ms = round((time.perf_counter() - t0) * 1000, 1)
             stats.append(
                 {
@@ -120,9 +122,7 @@ def epoch_to_dt(ts: int, tz: zoneinfo.ZoneInfo) -> dt.datetime:
 def dnse_url(kind: str, symbol: str, start_date: dt.date, end_date: dt.date) -> str:
     frm = to_epoch(start_date, TZ_ICT, 0)
     to = to_epoch(end_date, TZ_ICT, 23) + 3599
-    params = urllib.parse.urlencode(
-        {"from": frm, "to": to, "symbol": symbol, "resolution": "1D"}
-    )
+    params = urllib.parse.urlencode({"from": frm, "to": to, "symbol": symbol, "resolution": "1D"})
     return f"https://services.entrade.com.vn/chart-api/v2/ohlcs/{kind}?{params}"
 
 
@@ -133,7 +133,9 @@ def yahoo_url(symbol: str, start_date: dt.date, end_date: dt.date, events: str =
     if events:
         q["events"] = events
     params = urllib.parse.urlencode(q)
-    return f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?{params}"
+    return (
+        f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?{params}"
+    )
 
 
 def simplize_url(ticker: str) -> str:
@@ -215,7 +217,7 @@ def probe_split_volumes(
                 }
             )
 
-        # Pick 2 pre-2024 dates, dates around any split, and 2 recent dates where both have non-null values
+        # Pick 2 pre-2024 dates, split-window dates, and 2 recent common dates
         common_dates = sorted(
             d
             for d in (set(y_by_date) & set(d_by_date))
@@ -362,7 +364,9 @@ def probe_yahoo_fx(
             "total_timestamps": len(ts_list),
             "valid_non_null_bars": len(london_dates_valid),
             "null_close_bars": null_closes,
-            "first_london_date": min(london_dates_valid).isoformat() if london_dates_valid else None,
+            "first_london_date": min(london_dates_valid).isoformat()
+            if london_dates_valid
+            else None,
             "last_london_date": max(london_dates_valid).isoformat() if london_dates_valid else None,
             "london_weekday_counts": dict(weekday_counts),
             "utc_hours": dict(utc_hours),
@@ -421,7 +425,9 @@ def probe_simplize(stats: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[st
         "tickers_probed": len(SIMPLIZE_TICKERS),
         "all_have_identical_keys": len(set(key_sets)) == 1,
         "key_diff_across_tickers": sorted(union_keys - common_keys),
-        "contract_fields_null_or_empty_counts": {f: null_counts[f] for f in SIMPLIZE_CONTRACT_FIELDS},
+        "contract_fields_null_or_empty_counts": {
+            f: null_counts[f] for f in SIMPLIZE_CONTRACT_FIELDS
+        },
         "samples": per_ticker,
     }
     return summary, raw_payloads
@@ -539,7 +545,8 @@ def main() -> None:
 
     # Strip trading_dates before JSON serialization
     dnse_print = {
-        k: {kk: vv for kk, vv in v.items() if kk != "trading_dates"} for k, v in dnse_summary.items()
+        k: {kk: vv for kk, vv in v.items() if kk != "trading_dates"}
+        for k, v in dnse_summary.items()
     }
     split_summary = probe_split_volumes(dnse_raw, stats)
     fx_summary, fx_raw, _ = probe_yahoo_fx(vnindex_dates, stats)

@@ -1,0 +1,4 @@
+dbt_vn_stock/dbt_packages/
+dbt_vn_stock/target/
+dbt_vn_stock/logs/
+dbt_vn_stock/macros/

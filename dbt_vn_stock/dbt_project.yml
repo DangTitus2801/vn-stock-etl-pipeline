@@ -1,0 +1,44 @@
+name: "vn_stock_etl"
+version: "0.1.0"
+config-version: 2
+
+profile: "vn_stock_etl"
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+vars:
+  history_start_date: "2023-12-01"
+  warmup_start_date: "2022-09-07"
+  recompute_from_date: ""
+  full_refresh_symbols: []
+  max_fx_staleness_days: 5
+  lookback_calendar_days: 450
+
+seeds:
+  vn_stock_etl:
+    +schema: silver_stg
+    +tags: ["silver"]
+
+models:
+  vn_stock_etl:
+    staging:
+      +schema: silver_stg
+      +materialized: view
+      +tags: ["silver"]
+    intermediate:
+      +schema: silver_int
+      +materialized: table
+      +tags: ["silver"]
+    marts:
+      +schema: gold_staging
+      +materialized: table
+      +tags: ["gold"]

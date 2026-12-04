@@ -1,0 +1,87 @@
+[build-system]
+requires = ["hatchling>=1.25,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vn-stock-etl"
+version = "0.1.0"
+description = "End-to-end Vietnam equity and FX batch ELT data platform"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "boto3>=1.35,<2",
+    "dlt[postgres]>=1.6,<2",
+    "httpx>=0.27,<1",
+    "psycopg[binary]>=3.2,<4",
+    "pyarrow>=18,<22",
+    "pydantic>=2.9,<3",
+    "pydantic-settings>=2.6,<3",
+    "tenacity>=9,<10",
+    "tzdata>=2024.2",
+]
+
+[project.optional-dependencies]
+dbt = [
+    "dbt-core>=1.9,<2",
+    "dbt-postgres>=1.9,<2",
+]
+
+[dependency-groups]
+dev = [
+    "boto3-stubs[s3]>=1.35",
+    "moto[s3]>=5.0,<6",
+    "mypy>=1.13,<2",
+    "poethepoet>=0.31,<1",
+    "pytest>=8.3,<9",
+    "pytest-cov>=6.0,<7",
+    "respx>=0.22,<1",
+    "ruff>=0.8,<1",
+    "sqlfluff>=3.2,<4",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vn_stock_etl"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RET", "RUF"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unused_ignores = true
+disallow_any_generics = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "integration: tests requiring live Postgres and SeaweedFS containers",
+    "airflow: Airflow DAG integrity and context tests",
+]
+
+[tool.coverage.run]
+source = ["src/vn_stock_etl"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+
+[tool.poe.tasks]
+lint-py = "ruff check src tests scripts"
+fmt-check = "ruff format --check src tests scripts"
+typecheck = "mypy --strict src"
+lint-sql = "sqlfluff lint dbt_vn_stock"
+test-unit = "pytest -m 'not integration and not airflow' --cov=vn_stock_etl --cov-fail-under=85"
+check.sequence = ["lint-py", "fmt-check", "typecheck", "lint-sql", "test-unit"]
+test = "pytest -m 'not integration and not airflow'"
+test-int = "pytest -m integration -v"
+up = "docker compose up -d --build"
+down = "docker compose down"

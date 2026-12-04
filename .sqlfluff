@@ -1,0 +1,30 @@
+[sqlfluff]
+dialect = postgres
+templater = jinja
+max_line_length = 120
+exclude_rules = LT05,ST06
+
+[sqlfluff:templater:jinja]
+apply_dbt_builtins = True
+load_macros_from_path = dbt_vn_stock/macros
+
+[sqlfluff:templater:jinja:context]
+history_start_date = 2023-12-01
+warmup_start_date = 2022-09-07
+recompute_from_date = ""
+full_refresh_symbols = []
+max_fx_staleness_days = 5
+lookback_calendar_days = 450
+
+[sqlfluff:indentation]
+indent_unit = space
+tab_space_size = 4
+
+[sqlfluff:rules:capitalisation.keywords]
+capitalisation_policy = lower
+
+[sqlfluff:rules:capitalisation.identifiers]
+extended_capitalisation_policy = lower
+
+[sqlfluff:rules:capitalisation.functions]
+extended_capitalisation_policy = lower
