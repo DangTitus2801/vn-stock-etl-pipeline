@@ -1,0 +1,19 @@
+{
+  "status": 200,
+  "message": "Success",
+  "data": {
+    "id": 17292,
+    "ticker": "FPT",
+    "nameVi": "CTCP FPT",
+    "nameEn": "FPT Corporation",
+    "name": "CTCP FPT",
+    "stockExchange": "HOSE",
+    "bcIndustryGroupId": 48,
+    "bcIndustryGroupCode": "572010",
+    "bcIndustryGroupType": "MANUFACTURING",
+    "bcEconomicSectorId": 8,
+    "bcEconomicSectorName": "Công nghệ",
+    "industryActivity": "Phần mềm và dịch vụ CNTT",
+    "outstandingSharesValue": 1885727620.0
+  }
+}

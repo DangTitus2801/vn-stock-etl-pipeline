@@ -1,0 +1,137 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": {
+          "currency": "VND",
+          "symbol": "EURVND=X",
+          "exchangeName": "CCY",
+          "fullExchangeName": "CCY",
+          "instrumentType": "CURRENCY",
+          "firstTradeDate": 1147734000,
+          "regularMarketTime": 1796272892,
+          "hasPrePostMarketData": false,
+          "gmtoffset": 0,
+          "timezone": "GMT",
+          "exchangeTimezoneName": "Europe/London",
+          "regularMarketPrice": 28094.0,
+          "regularMarketChangePercent": -0.2131,
+          "fulldayPrice": 28094.0,
+          "fulldayChange": -60.0,
+          "fulldayChangePercent": -0.2131,
+          "fiftyTwoWeekHigh": 30965.0,
+          "fiftyTwoWeekLow": 27254.0,
+          "regularMarketDayHigh": 28141.0,
+          "regularMarketDayLow": 28094.0,
+          "regularMarketVolume": 0,
+          "longName": "EUR/VND",
+          "shortName": "EUR/VND",
+          "chartPreviousClose": 22856.0,
+          "priceHint": 4,
+          "currentTradingPeriod": {
+            "pre": {
+              "timezone": "GMT",
+              "start": 1796256000,
+              "end": 1796256000,
+              "gmtoffset": 0
+            },
+            "regular": {
+              "timezone": "GMT",
+              "start": 1796256000,
+              "end": 1796342340,
+              "gmtoffset": 0
+            },
+            "post": {
+              "timezone": "GMT",
+              "start": 1796342340,
+              "end": 1796342340,
+              "gmtoffset": 0
+            }
+          },
+          "dataGranularity": "1d",
+          "range": "",
+          "validRanges": [
+            "1d",
+            "5d",
+            "1mo",
+            "3mo",
+            "6mo",
+            "1y",
+            "2y",
+            "5y",
+            "10y",
+            "ytd",
+            "max"
+          ]
+        },
+        "timestamp": [
+          1704067200,
+          1704153600,
+          1719788400,
+          1719874800,
+          1795996800,
+          1796083200,
+          1796169600,
+          1796256000
+        ],
+        "indicators": {
+          "quote": [
+            {
+              "close": [
+                26483.0,
+                26483.0,
+                26861.0,
+                26962.0,
+                27425.0,
+                27293.0,
+                27498.0,
+                28094.0
+              ],
+              "open": [
+                26483.0,
+                26294.0,
+                26861.0,
+                26962.0,
+                27425.0,
+                27293.0,
+                27498.0,
+                28141.0
+              ],
+              "high": [
+                26483.0,
+                26294.0,
+                26962.0,
+                26962.0,
+                27425.0,
+                27498.0,
+                27593.0,
+                28141.0
+              ],
+              "low": [
+                26483.0,
+                26294.0,
+                26861.0,
+                26881.0,
+                27293.0,
+                27293.0,
+                27498.0,
+                28094.0
+              ],
+              "volume": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "error": null
+  }
+}

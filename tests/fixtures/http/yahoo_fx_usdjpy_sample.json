@@ -1,0 +1,137 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": {
+          "currency": "JPY",
+          "symbol": "JPY=X",
+          "exchangeName": "CCY",
+          "fullExchangeName": "CCY",
+          "instrumentType": "CURRENCY",
+          "firstTradeDate": 846633600,
+          "regularMarketTime": 1796273002,
+          "hasPrePostMarketData": false,
+          "gmtoffset": 0,
+          "timezone": "GMT",
+          "exchangeTimezoneName": "Europe/London",
+          "regularMarketPrice": 160.817,
+          "regularMarketChangePercent": 0.0342,
+          "fulldayPrice": 160.817,
+          "fulldayChange": 0.055,
+          "fulldayChangePercent": 0.0342,
+          "fiftyTwoWeekHigh": 163.979,
+          "fiftyTwoWeekLow": 152.278,
+          "regularMarketDayHigh": 160.912,
+          "regularMarketDayLow": 160.578,
+          "regularMarketVolume": 0,
+          "longName": "USD/JPY",
+          "shortName": "USD/JPY",
+          "chartPreviousClose": 137.081,
+          "priceHint": 4,
+          "currentTradingPeriod": {
+            "pre": {
+              "timezone": "GMT",
+              "end": 1796256000,
+              "start": 1796256000,
+              "gmtoffset": 0
+            },
+            "regular": {
+              "timezone": "GMT",
+              "end": 1796342340,
+              "start": 1796256000,
+              "gmtoffset": 0
+            },
+            "post": {
+              "timezone": "GMT",
+              "end": 1796342340,
+              "start": 1796342340,
+              "gmtoffset": 0
+            }
+          },
+          "dataGranularity": "1d",
+          "range": "",
+          "validRanges": [
+            "1d",
+            "5d",
+            "1mo",
+            "3mo",
+            "6mo",
+            "1y",
+            "2y",
+            "5y",
+            "10y",
+            "ytd",
+            "max"
+          ]
+        },
+        "timestamp": [
+          1704067200,
+          1704153600,
+          1719788400,
+          1719874800,
+          1795996800,
+          1796083200,
+          1796169600,
+          1796256000
+        ],
+        "indicators": {
+          "quote": [
+            {
+              "open": [
+                140.95199584960938,
+                141.12600708007812,
+                160.90699768066406,
+                161.51199340820312,
+                159.54400634765625,
+                159.59300231933594,
+                160.71800231933594,
+                160.75999450683594
+              ],
+              "low": [
+                140.95199584960938,
+                141.10699462890625,
+                160.81900024414062,
+                161.28500366210938,
+                159.38499450683594,
+                159.50599670410156,
+                160.5240020751953,
+                160.5780029296875
+              ],
+              "high": [
+                141.02499389648438,
+                142.18600463867188,
+                161.71499633789062,
+                161.72999572753906,
+                159.76400756835938,
+                160.4739990234375,
+                161.4600067138672,
+                160.91200256347656
+              ],
+              "close": [
+                140.95199584960938,
+                141.12600708007812,
+                160.90699768066406,
+                161.51199340820312,
+                159.56100463867188,
+                159.61099243164062,
+                160.7100067138672,
+                160.81700134277344
+              ],
+              "volume": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "error": null
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "status": 200,
+  "message": "Success",
+  "data": {
+    "id": 17352,
+    "ticker": "VCB",
+    "nameVi": "Ngân hàng TMCP Ngoại thương Việt Nam",
+    "nameEn": "Joint Stock Commercial Bank for Foreign Trade of Vietnam",
+    "name": "Ngân hàng TMCP Ngoại thương Việt Nam",
+    "stockExchange": "HOSE",
+    "bcIndustryGroupId": 33,
+    "bcIndustryGroupCode": "551010",
+    "bcIndustryGroupType": "BANK",
+    "bcEconomicSectorId": 6,
+    "bcEconomicSectorName": "Tài chính",
+    "industryActivity": "Tài chính ngân hàng",
+    "outstandingSharesValue": 8355675000.0
+  }
+}
