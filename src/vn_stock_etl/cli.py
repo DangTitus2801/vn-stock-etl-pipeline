@@ -8,10 +8,15 @@ import json
 import logging
 import os
 import sys
+from collections.abc import Sequence
+from decimal import Decimal
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, cast
+
+from pydantic import BaseModel
 
 from vn_stock_etl.config import PipelineSettings
+from vn_stock_etl.domain.models import EquityBar
 from vn_stock_etl.domain.time import TZ_ICT
 from vn_stock_etl.extractors.calendar import (
     TradingDayStatus,
@@ -19,9 +24,21 @@ from vn_stock_etl.extractors.calendar import (
     load_holidays_from_csv,
 )
 from vn_stock_etl.extractors.gateway import MarketDataGateway
+from vn_stock_etl.extractors.windows import extraction_window
+from vn_stock_etl.loaders.bronze import BronzeLoader
+from vn_stock_etl.loaders.revisions import PriceRevision, PriceRevisionDetector
+from vn_stock_etl.storage.lake import AppendOnlyParquetLake
 
 _LOG = logging.getLogger("vn_stock_etl.cli")
 _HOLIDAYS_SEED_PATH = Path("dbt_vn_stock/seeds/vn_market_holidays.csv")
+
+
+class _RevisionLakeRecord(BaseModel):
+    symbol: str
+    trading_date: dt.date
+    old_close_vnd: Decimal
+    new_close_vnd: Decimal
+    rel_diff: Decimal
 
 
 def _configure_logging() -> None:
@@ -45,6 +62,44 @@ def _parse_as_of(raw: str | None) -> dt.datetime | None:
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=TZ_ICT)
     return parsed
+
+
+def _make_bronze_loader(settings: PipelineSettings) -> BronzeLoader:
+    return BronzeLoader(pg_dsn=settings.pg_dsn.get_secret_value())
+
+
+def _resolve_common_context(args: argparse.Namespace) -> tuple[str, dt.date, dt.date, str, int]:
+    run_id = os.getenv("AIRFLOW_RUN_ID") or f"local-{dt.datetime.now(TZ_ICT).isoformat()}"
+    raw_target = getattr(args, "target_date", None) or os.getenv("TARGET_DATE")
+    target_date = (
+        dt.date.fromisoformat(raw_target) if raw_target else dt.datetime.now(TZ_ICT).date()
+    )
+    raw_ing = getattr(args, "ingestion_date", None) or os.getenv("INGESTION_DATE")
+    ingestion_date = dt.date.fromisoformat(raw_ing) if raw_ing else target_date
+    raw_rt = (
+        getattr(args, "mode", None)
+        or os.getenv("RUN_TYPE")
+        or os.getenv("PIPELINE_MODE")
+        or "daily"
+    )
+    run_type = raw_rt.strip().lower()
+    attempt = int(getattr(args, "attempt", None) or os.getenv("ATTEMPT") or "1")
+    return run_id, target_date, ingestion_date, run_type, attempt
+
+
+def _iter_month_chunks(
+    start_date: dt.date,
+    end_date: dt.date,
+    chunk_months: int,
+) -> list[tuple[dt.date, dt.date]]:
+    chunks: list[tuple[dt.date, dt.date]] = []
+    cur = start_date
+    span_days = max(1, chunk_months * 30)
+    while cur <= end_date:
+        chunk_end = min(end_date, cur + dt.timedelta(days=span_days))
+        chunks.append((cur, chunk_end))
+        cur = chunk_end + dt.timedelta(days=1)
+    return chunks
 
 
 def _cmd_check_calendar(args: argparse.Namespace) -> int:
@@ -71,7 +126,7 @@ def _cmd_check_calendar(args: argparse.Namespace) -> int:
         _emit_json({"status": TradingDayStatus.HOLIDAY.value, "equity_coverage": 0})
         return 0
 
-    scenario: Literal["baseline", "synthetic_price_revision_3pct"] = args.fixture_scenario
+    scenario = cast(Literal["baseline", "synthetic_price_revision_3pct"], args.fixture_scenario)
     gateway = MarketDataGateway.from_settings(
         settings,
         as_of=_parse_as_of(args.as_of),
@@ -100,29 +155,293 @@ def _cmd_check_calendar(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_extract(args: argparse.Namespace) -> int:
+    settings = PipelineSettings()
+    run_id, target_date, ingestion_date, run_type, attempt = _resolve_common_context(args)
+    scenario = cast(Literal["baseline", "synthetic_price_revision_3pct"], args.fixture_scenario)
+    as_of = _parse_as_of(args.as_of)
+
+    lake = AppendOnlyParquetLake.from_settings(settings)
+    lake.ensure_bucket()
+    loader = _make_bronze_loader(settings)
+
+    written: dict[str, list[str]] = {"equity": [], "index": [], "fx": [], "profile": []}
+    if run_type == "backfill":
+        start_d = dt.date.fromisoformat(args.start) if args.start else settings.warmup_start_date
+        end_d = dt.date.fromisoformat(args.end) if args.end else target_date
+        gateway = MarketDataGateway.from_settings(
+            settings,
+            as_of=as_of,
+            scenario=scenario,
+            holidays_path=Path(args.holidays_path),
+            fx_min_date=start_d - dt.timedelta(days=10),
+        )
+        chunks = _iter_month_chunks(start_d, end_d, args.chunk_months)
+        for part_idx, (c_start, c_end) in enumerate(chunks):
+            fx_start = c_start - dt.timedelta(days=10) if part_idx == 0 else c_start
+            for ds, recs in (
+                ("equity", gateway.equity(settings.vn30_symbols, c_start, c_end)),
+                ("index", gateway.index(["VNINDEX"], c_start, c_end)),
+                ("fx", gateway.fx(settings.fx_pairs, fx_start, c_end)),
+            ):
+                key = lake.write_batch(
+                    ds,
+                    recs,
+                    run_id=run_id,
+                    run_type="backfill",
+                    ingestion_date=ingestion_date,
+                    attempt=attempt,
+                    part=part_idx,
+                )
+                if key:
+                    written[ds].append(key)
+        prof_key = lake.write_batch(
+            "profile",
+            gateway.profiles(settings.vn30_symbols),
+            run_id=run_id,
+            run_type="backfill",
+            ingestion_date=ingestion_date,
+            attempt=attempt,
+            part=0,
+        )
+        if prof_key:
+            written["profile"].append(prof_key)
+        _emit_json({"window": [start_d.isoformat(), end_d.isoformat()], "objects": written})
+        return 0
+
+    # daily run
+    eq_start, eq_end = extraction_window(
+        target_date, loader.last_loaded_date("equity"), settings.warmup_start_date
+    )
+    idx_start, idx_end = extraction_window(
+        target_date, loader.last_loaded_date("index"), settings.warmup_start_date
+    )
+    fx_start, fx_end = extraction_window(
+        target_date,
+        loader.last_loaded_date("fx"),
+        settings.warmup_start_date - dt.timedelta(days=10),
+    )
+    gateway = MarketDataGateway.from_settings(
+        settings,
+        as_of=as_of,
+        scenario=scenario,
+        holidays_path=Path(args.holidays_path),
+    )
+    batches: tuple[tuple[str, Sequence[BaseModel]], ...] = (
+        ("equity", gateway.equity(settings.vn30_symbols, eq_start, eq_end)),
+        ("index", gateway.index(["VNINDEX"], idx_start, idx_end)),
+        ("fx", gateway.fx(settings.fx_pairs, fx_start, fx_end)),
+        ("profile", gateway.profiles(settings.vn30_symbols)),
+    )
+    for ds, daily_recs in batches:
+        key = lake.write_batch(
+            ds,
+            daily_recs,
+            run_id=run_id,
+            run_type="daily",
+            ingestion_date=ingestion_date,
+            attempt=attempt,
+            part=0,
+        )
+        if key:
+            written[ds].append(key)
+
+    _emit_json({"window": [eq_start.isoformat(), eq_end.isoformat()], "objects": written})
+    return 0
+
+
+def _cmd_detect_revisions(args: argparse.Namespace) -> int:
+    settings = PipelineSettings()
+    run_id, target_date, ingestion_date, run_type, attempt = _resolve_common_context(args)
+    if run_type == "backfill":
+        _emit_json({"revised_symbols": [], "revisions": 0})
+        return 0
+
+    lake = AppendOnlyParquetLake.from_settings(settings)
+    rows = lake.read_run("equity", run_type="daily", ingestion_date=ingestion_date, run_id=run_id)
+    if not rows:
+        _emit_json({"revised_symbols": [], "revisions": 0})
+        return 0
+
+    bars = [
+        EquityBar.model_validate({k: v for k, v in r.items() if k not in {"_part", "_row_index"}})
+        for r in rows
+    ]
+    min_d = min(b.trading_date for b in bars)
+    max_d = max(b.trading_date for b in bars)
+    loader = _make_bronze_loader(settings)
+    stored = loader.stored_closes(settings.vn30_symbols, min_d, max_d)
+    detector = PriceRevisionDetector(settings.revision_rel_tol, settings.revision_abs_tol_vnd)
+    revisions = detector.detect(bars, stored)
+    revised_symbols = sorted({r.symbol for r in revisions})
+
+    if revised_symbols:
+        scenario = cast(Literal["baseline", "synthetic_price_revision_3pct"], args.fixture_scenario)
+        gateway = MarketDataGateway.from_settings(
+            settings,
+            as_of=_parse_as_of(args.as_of),
+            scenario=scenario,
+            holidays_path=Path(args.holidays_path),
+        )
+        full_bars = gateway.equity(revised_symbols, settings.warmup_start_date, target_date)
+        lake.write_batch(
+            "equity",
+            full_bars,
+            run_id=run_id,
+            run_type="revision_reload",
+            ingestion_date=ingestion_date,
+            attempt=attempt,
+            part=0,
+        )
+        rev_records = [
+            _RevisionLakeRecord(
+                symbol=rev.symbol,
+                trading_date=rev.trading_date,
+                old_close_vnd=rev.old_close_vnd,
+                new_close_vnd=rev.new_close_vnd,
+                rel_diff=rev.rel_diff,
+            )
+            for rev in revisions
+        ]
+        lake.write_batch(
+            "price_revisions",
+            rev_records,
+            run_id=run_id,
+            run_type="revision_reload",
+            ingestion_date=ingestion_date,
+            attempt=attempt,
+            part=0,
+        )
+
+    _emit_json({"revised_symbols": revised_symbols, "revisions": len(revisions)})
+    return 0
+
+
+def _cmd_load_bronze(args: argparse.Namespace) -> int:
+    settings = PipelineSettings()
+    run_id, _target_date, ingestion_date, run_type, _attempt = _resolve_common_context(args)
+    raw_rev_json = (args.revised_symbols_json or os.getenv("REVISED_SYMBOLS_JSON") or "").strip()
+    revised_symbols: list[str] = json.loads(raw_rev_json) if raw_rev_json else []
+
+    lake = AppendOnlyParquetLake.from_settings(settings)
+    loader = _make_bronze_loader(settings)
+
+    row_counts: dict[str, int] = {}
+    effective_rt = "backfill" if run_type == "backfill" else "daily"
+    datasets: tuple[Literal["equity", "index", "fx", "profile"], ...] = (
+        "equity",
+        "index",
+        "fx",
+        "profile",
+    )
+    for ds in datasets:
+        lake_rows = lake.read_run(
+            ds, run_type=effective_rt, ingestion_date=ingestion_date, run_id=run_id
+        )
+        excl = revised_symbols if ds == "equity" else ()
+        row_counts[ds] = loader.load_current(
+            ds,
+            lake_rows,
+            run_id=run_id,
+            run_type=effective_rt,
+            exclude_symbols=excl,
+        )
+
+    reloaded_count = 0
+    revisions_logged = 0
+    if revised_symbols:
+        reload_rows = lake.read_run(
+            "equity",
+            run_type="revision_reload",
+            ingestion_date=ingestion_date,
+            run_id=run_id,
+        )
+        reloaded_count = loader.reload_symbols(
+            reload_rows,
+            revised_symbols,
+            run_id=run_id,
+            run_type="revision_reload",
+        )
+        rev_rows = lake.read_run(
+            "price_revisions",
+            run_type="revision_reload",
+            ingestion_date=ingestion_date,
+            run_id=run_id,
+        )
+        revisions = [
+            PriceRevision(
+                symbol=str(r["symbol"]),
+                trading_date=cast(dt.date, r["trading_date"]),
+                old_close_vnd=cast(Decimal, r["old_close_vnd"]),
+                new_close_vnd=cast(Decimal, r["new_close_vnd"]),
+                rel_diff=cast(Decimal, r["rel_diff"]),
+            )
+            for r in rev_rows
+        ]
+        revisions_logged = loader.log_revisions(revisions, run_id=run_id)
+
+    _emit_json(
+        {
+            "rows": row_counts,
+            "reloaded": reloaded_count,
+            "revisions_logged": revisions_logged,
+        }
+    )
+    return 0
+
+
+def _add_common_args(subparser: argparse.ArgumentParser) -> None:
+    subparser.add_argument("--target-date", default=None)
+    subparser.add_argument("--ingestion-date", default=None)
+    subparser.add_argument("--mode", choices=["daily", "backfill"], default=None)
+    subparser.add_argument("--attempt", type=int, default=None)
+    subparser.add_argument("--holidays-path", default=str(_HOLIDAYS_SEED_PATH))
+    subparser.add_argument("--as-of", default=None)
+    subparser.add_argument(
+        "--fixture-scenario",
+        choices=["baseline", "synthetic_price_revision_3pct"],
+        default="baseline",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="vn-stock-etl")
     sub = parser.add_subparsers(dest="command", required=True)
 
     cal = sub.add_parser("check-calendar", help="Check if target_date is a valid trading session.")
-    cal.add_argument("--target-date", default=None)
-    cal.add_argument("--mode", choices=["daily", "backfill"], default=None)
-    cal.add_argument("--holidays-path", default=str(_HOLIDAYS_SEED_PATH))
-    cal.add_argument("--as-of", default=None)
-    cal.add_argument(
-        "--fixture-scenario",
-        choices=["baseline", "synthetic_price_revision_3pct"],
-        default="baseline",
+    _add_common_args(cal)
+
+    ext = sub.add_parser("extract", help="Extract market feeds into append-only Parquet lake.")
+    _add_common_args(ext)
+    ext.add_argument("--start", default=None)
+    ext.add_argument("--end", default=None)
+    ext.add_argument("--chunk-months", type=int, default=12)
+
+    rev = sub.add_parser(
+        "detect-revisions", help="Detect historical close revisions and stage full ticker reloads."
     )
+    _add_common_args(rev)
+
+    ld = sub.add_parser("load-bronze", help="Load lake runs into PostgreSQL bronze_raw via dlt.")
+    _add_common_args(ld)
+    ld.add_argument("--revised-symbols-json", default=None)
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     _configure_logging()
     args = build_parser().parse_args(argv)
-    if args.command == "check-calendar":
-        return _cmd_check_calendar(args)
-    return 2
+    handlers: dict[str, Any] = {
+        "check-calendar": _cmd_check_calendar,
+        "extract": _cmd_extract,
+        "detect-revisions": _cmd_detect_revisions,
+        "load-bronze": _cmd_load_bronze,
+    }
+    handler = handlers.get(args.command)
+    if handler is None:
+        return 2
+    return int(handler(args))
 
 
 if __name__ == "__main__":
