@@ -1,0 +1,14 @@
+snapshots:
+  - name: snp_company_profiles
+    relation: ref('stg_company_profiles')
+    config:
+      schema: snapshots
+      unique_key: symbol
+      strategy: check
+      check_cols:
+        - company_name_vi
+        - company_name_en
+        - exchange_code
+        - icb_industry_code
+        - icb_industry_name
+      hard_deletes: invalidate

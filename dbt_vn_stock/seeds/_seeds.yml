@@ -1,0 +1,47 @@
+version: 2
+
+seeds:
+  - name: vn30_constituents
+    description: Reference universe of the 30 VN30 HOSE constituents.
+    config:
+      column_types:
+        symbol: text
+        company_name_vi: text
+        company_name_en: text
+        exchange_code: text
+        icb_industry_name: text
+    columns:
+      - name: symbol
+        tests:
+          - not_null
+          - unique
+      - name: company_name_en
+        tests:
+          - not_null
+      - name: exchange_code
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["HOSE"]
+      - name: icb_industry_name
+        tests:
+          - not_null
+
+  - name: vn_market_holidays
+    description: Official HOSE market holidays from 2022 through 2027.
+    config:
+      column_types:
+        holiday_date: date
+        holiday_name: text
+        year: integer
+    columns:
+      - name: holiday_date
+        tests:
+          - not_null
+          - unique
+      - name: holiday_name
+        tests:
+          - not_null
+      - name: year
+        tests:
+          - not_null

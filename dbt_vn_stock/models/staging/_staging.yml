@@ -1,0 +1,116 @@
+version: 2
+
+models:
+  - name: stg_equity_ohlcv
+    description: Cleaned, deduplicated equity OHLCV bars in split/dividend-adjusted VND.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - symbol
+              - trading_date
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "low_adj_vnd > 0 and high_adj_vnd >= greatest(open_adj_vnd, close_adj_vnd) and low_adj_vnd <= least(open_adj_vnd, close_adj_vnd) and volume >= 0"
+    columns:
+      - name: symbol
+        tests:
+          - not_null
+      - name: trading_date
+        tests:
+          - not_null
+      - name: open_adj_vnd
+        tests:
+          - not_null
+      - name: high_adj_vnd
+        tests:
+          - not_null
+      - name: low_adj_vnd
+        tests:
+          - not_null
+      - name: close_adj_vnd
+        tests:
+          - not_null
+      - name: volume
+        tests:
+          - not_null
+      - name: _source
+        tests:
+          - not_null
+
+  - name: stg_index_ohlcv
+    description: Cleaned, deduplicated benchmark index OHLCV bars in index points.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - index_code
+              - trading_date
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "low_points > 0 and high_points >= greatest(open_points, close_points) and low_points <= least(open_points, close_points) and volume >= 0"
+    columns:
+      - name: index_code
+        tests:
+          - not_null
+      - name: trading_date
+        tests:
+          - not_null
+      - name: close_points
+        tests:
+          - not_null
+      - name: _source
+        tests:
+          - not_null
+
+  - name: stg_fx_rates
+    description: Closed FX bars anchored to Europe/London calendar date.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - base_currency
+              - quote_currency
+              - rate_date
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "rate > 0"
+    columns:
+      - name: base_currency
+        tests:
+          - not_null
+      - name: quote_currency
+        tests:
+          - not_null
+      - name: rate_date
+        tests:
+          - not_null
+      - name: rate
+        tests:
+          - not_null
+      - name: _source
+        tests:
+          - not_null
+
+  - name: stg_company_profiles
+    description: Latest corporate reference profile per VN30 ticker feeding SCD2 snapshot.
+    columns:
+      - name: symbol
+        tests:
+          - not_null
+          - unique
+      - name: observed_date
+        tests:
+          - not_null
+      - name: company_name_en
+        tests:
+          - not_null
+      - name: exchange_code
+        tests:
+          - not_null
+      - name: icb_industry_name
+        tests:
+          - not_null
+      - name: _source
+        tests:
+          - not_null

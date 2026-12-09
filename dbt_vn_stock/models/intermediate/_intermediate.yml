@@ -1,0 +1,69 @@
+version: 2
+
+models:
+  - name: int_trading_calendar
+    description: Daily calendar spine enriched with holiday flags and monotonic VNINDEX session sequence.
+    columns:
+      - name: calendar_date
+        tests:
+          - not_null
+          - unique
+      - name: is_trading_day
+        tests:
+          - not_null
+      - name: session_seq
+        tests:
+          - unique
+
+  - name: int_company_versions
+    description: Observed-history SCD2 company versions backdated to 1900-01-01 for initial records.
+    tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "observed_from_date <= observed_to_date"
+    columns:
+      - name: company_sk
+        tests:
+          - not_null
+          - unique
+      - name: symbol
+        tests:
+          - not_null
+      - name: observed_from_date
+        tests:
+          - not_null
+      - name: observed_to_date
+        tests:
+          - not_null
+      - name: is_current
+        tests:
+          - not_null
+      - name: is_backdated
+        tests:
+          - not_null
+
+  - name: int_fx_rates_daily_filled
+    description: Calendar-aligned FX rates forward-filled up to max_fx_staleness_days with JPY/VND triangulation.
+    tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "(usd_vnd_rate is null or usd_vnd_rate between 15000 and 40000) and (eur_vnd_rate is null or eur_vnd_rate between 15000 and 50000) and (jpy_vnd_rate is null or jpy_vnd_rate between 50 and 400)"
+    columns:
+      - name: rate_date
+        tests:
+          - not_null
+          - unique
+      - name: is_forward_filled
+        tests:
+          - not_null
+
+  - name: int_equity_first_dates
+    description: Earliest and latest observed trading date per equity ticker.
+    columns:
+      - name: symbol
+        tests:
+          - not_null
+          - unique
+      - name: first_trading_date
+        tests:
+          - not_null

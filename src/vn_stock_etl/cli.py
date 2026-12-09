@@ -7,6 +7,7 @@ import datetime as dt
 import json
 import logging
 import os
+import re
 import sys
 from collections.abc import Sequence
 from decimal import Decimal
@@ -27,10 +28,12 @@ from vn_stock_etl.extractors.gateway import MarketDataGateway
 from vn_stock_etl.extractors.windows import extraction_window
 from vn_stock_etl.loaders.bronze import BronzeLoader
 from vn_stock_etl.loaders.revisions import PriceRevision, PriceRevisionDetector
+from vn_stock_etl.orchestration.dbt_runner import run_dbt
 from vn_stock_etl.storage.lake import AppendOnlyParquetLake
 
 _LOG = logging.getLogger("vn_stock_etl.cli")
 _HOLIDAYS_SEED_PATH = Path("dbt_vn_stock/seeds/vn_market_holidays.csv")
+_TICKER_PATTERN = re.compile(r"^[A-Z0-9]{3,4}$")
 
 
 class _RevisionLakeRecord(BaseModel):
@@ -390,6 +393,78 @@ def _cmd_load_bronze(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parse_recompute_from(raw: str | None) -> str:
+    value = (raw or "").strip()
+    if not value:
+        return ""
+    dt.date.fromisoformat(value)
+    return value
+
+
+def _parse_full_refresh_symbols(raw: str | None) -> list[str]:
+    text = (raw or "").strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        loaded = json.loads(text)
+        if not isinstance(loaded, list):
+            raise ValueError("full_refresh_symbols JSON must be a list of ticker strings")
+        candidates = [str(item) for item in loaded]
+    else:
+        candidates = [part for part in text.split(",") if part.strip()]
+
+    validated: list[str] = []
+    for sym in candidates:
+        cleaned = sym.strip().upper()
+        if not _TICKER_PATTERN.fullmatch(cleaned):
+            raise ValueError(f"Invalid ticker symbol in full_refresh_symbols: {sym!r}")
+        if cleaned not in validated:
+            validated.append(cleaned)
+    return validated
+
+
+def _cmd_dbt(args: argparse.Namespace) -> int:
+    settings = PipelineSettings()
+    recompute_from = _parse_recompute_from(
+        args.recompute_from if args.recompute_from is not None else os.getenv("RECOMPUTE_FROM_DATE")
+    )
+    raw_frs = (
+        args.full_refresh_symbols
+        if args.full_refresh_symbols is not None
+        else os.getenv("FULL_REFRESH_SYMBOLS_JSON")
+    )
+    full_refresh_symbols = _parse_full_refresh_symbols(raw_frs)
+
+    vars_dict: dict[str, object] = {
+        "history_start_date": settings.history_start_date.isoformat(),
+        "warmup_start_date": settings.warmup_start_date.isoformat(),
+        "max_fx_staleness_days": settings.max_fx_staleness_days,
+        "data_source_mode": settings.data_source_mode,
+    }
+    if recompute_from:
+        vars_dict["recompute_from_date"] = recompute_from
+    if full_refresh_symbols:
+        vars_dict["full_refresh_symbols"] = full_refresh_symbols
+
+    run_dbt(
+        args.cmd,
+        project_src=Path(args.project_dir),
+        select=args.select,
+        vars_dict=vars_dict,
+        full_refresh=bool(args.full_refresh),
+    )
+    _emit_json(
+        {
+            "command": args.cmd,
+            "select": args.select,
+            "recompute_from_date": recompute_from or None,
+            "full_refresh_symbols": full_refresh_symbols,
+            "status": "ok",
+        }
+    )
+    return 0
+
+
 def _add_common_args(subparser: argparse.ArgumentParser) -> None:
     subparser.add_argument("--target-date", default=None)
     subparser.add_argument("--ingestion-date", default=None)
@@ -426,6 +501,18 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common_args(ld)
     ld.add_argument("--revised-symbols-json", default=None)
 
+    dbt_cmd = sub.add_parser("dbt", help="Execute dbt command in isolated temporary workspace.")
+    dbt_cmd.add_argument(
+        "--cmd",
+        required=True,
+        choices=["seed", "run", "test", "snapshot", "build"],
+    )
+    dbt_cmd.add_argument("--select", default=None)
+    dbt_cmd.add_argument("--full-refresh", action="store_true")
+    dbt_cmd.add_argument("--recompute-from", default=None)
+    dbt_cmd.add_argument("--full-refresh-symbols", default=None)
+    dbt_cmd.add_argument("--project-dir", default="dbt_vn_stock")
+
     return parser
 
 
@@ -437,6 +524,7 @@ def main(argv: list[str] | None = None) -> int:
         "extract": _cmd_extract,
         "detect-revisions": _cmd_detect_revisions,
         "load-bronze": _cmd_load_bronze,
+        "dbt": _cmd_dbt,
     }
     handler = handlers.get(args.command)
     if handler is None:
