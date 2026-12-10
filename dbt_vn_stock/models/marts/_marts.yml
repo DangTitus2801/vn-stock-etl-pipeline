@@ -1,0 +1,71 @@
+version: 2
+
+models:
+  - name: dim_dates
+    description: Calendar date dimension spanning warmup and reporting horizon.
+    columns:
+      - name: date_key
+        tests:
+          - not_null
+          - unique
+      - name: calendar_date
+        tests:
+          - not_null
+          - unique
+      - name: is_trading_day
+        tests:
+          - not_null
+
+  - name: dim_companies
+    description: Observed-history SCD Type 2 company dimension backdated to 1900-01-01.
+    columns:
+      - name: company_sk
+        tests:
+          - not_null
+          - unique
+      - name: symbol
+        tests:
+          - not_null
+      - name: observed_from_date
+        tests:
+          - not_null
+      - name: observed_to_date
+        tests:
+          - not_null
+
+  - name: fct_daily_stock_metrics
+    description: Initial daily VN30 equity fact table in VND and USD.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - symbol
+              - trading_date
+    columns:
+      - name: stock_date_sk
+        tests:
+          - not_null
+          - unique
+      - name: company_sk
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_companies')
+                field: company_sk
+      - name: date_key
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_dates')
+                field: date_key
+      - name: symbol
+        tests:
+          - not_null
+      - name: trading_date
+        tests:
+          - not_null
+      - name: close_adj_vnd
+        tests:
+          - not_null

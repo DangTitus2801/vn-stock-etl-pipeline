@@ -22,7 +22,8 @@ seeds:
         tests:
           - not_null
           - accepted_values:
-              values: ["HOSE"]
+              arguments:
+                values: ["HOSE"]
       - name: icb_industry_name
         tests:
           - not_null

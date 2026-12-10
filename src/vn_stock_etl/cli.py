@@ -29,6 +29,7 @@ from vn_stock_etl.extractors.windows import extraction_window
 from vn_stock_etl.loaders.bronze import BronzeLoader
 from vn_stock_etl.loaders.revisions import PriceRevision, PriceRevisionDetector
 from vn_stock_etl.orchestration.dbt_runner import run_dbt
+from vn_stock_etl.publish import GOLD_TABLES, publish_gold
 from vn_stock_etl.storage.lake import AppendOnlyParquetLake
 
 _LOG = logging.getLogger("vn_stock_etl.cli")
@@ -72,7 +73,11 @@ def _make_bronze_loader(settings: PipelineSettings) -> BronzeLoader:
 
 
 def _resolve_common_context(args: argparse.Namespace) -> tuple[str, dt.date, dt.date, str, int]:
-    run_id = os.getenv("AIRFLOW_RUN_ID") or f"local-{dt.datetime.now(TZ_ICT).isoformat()}"
+    run_id = (
+        getattr(args, "run_id", None)
+        or os.getenv("AIRFLOW_RUN_ID")
+        or f"local-{dt.datetime.now(TZ_ICT).isoformat()}"
+    )
     raw_target = getattr(args, "target_date", None) or os.getenv("TARGET_DATE")
     target_date = (
         dt.date.fromisoformat(raw_target) if raw_target else dt.datetime.now(TZ_ICT).date()
@@ -158,9 +163,13 @@ def _cmd_check_calendar(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_extract(args: argparse.Namespace) -> int:
-    settings = PipelineSettings()
-    run_id, target_date, ingestion_date, run_type, attempt = _resolve_common_context(args)
+def _execute_extract(
+    args: argparse.Namespace,
+    settings: PipelineSettings,
+    *,
+    ctx: tuple[str, dt.date, dt.date, str, int] | None = None,
+) -> dict[str, object]:
+    run_id, target_date, ingestion_date, run_type, attempt = ctx or _resolve_common_context(args)
     scenario = cast(Literal["baseline", "synthetic_price_revision_3pct"], args.fixture_scenario)
     as_of = _parse_as_of(args.as_of)
 
@@ -170,8 +179,12 @@ def _cmd_extract(args: argparse.Namespace) -> int:
 
     written: dict[str, list[str]] = {"equity": [], "index": [], "fx": [], "profile": []}
     if run_type == "backfill":
-        start_d = dt.date.fromisoformat(args.start) if args.start else settings.warmup_start_date
-        end_d = dt.date.fromisoformat(args.end) if args.end else target_date
+        start_d = (
+            dt.date.fromisoformat(args.start)
+            if getattr(args, "start", None)
+            else settings.warmup_start_date
+        )
+        end_d = dt.date.fromisoformat(args.end) if getattr(args, "end", None) else target_date
         gateway = MarketDataGateway.from_settings(
             settings,
             as_of=as_of,
@@ -179,7 +192,8 @@ def _cmd_extract(args: argparse.Namespace) -> int:
             holidays_path=Path(args.holidays_path),
             fx_min_date=start_d - dt.timedelta(days=10),
         )
-        chunks = _iter_month_chunks(start_d, end_d, args.chunk_months)
+        chunk_months = int(getattr(args, "chunk_months", 12))
+        chunks = _iter_month_chunks(start_d, end_d, chunk_months)
         for part_idx, (c_start, c_end) in enumerate(chunks):
             fx_start = c_start - dt.timedelta(days=10) if part_idx == 0 else c_start
             for ds, recs in (
@@ -209,8 +223,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
         )
         if prof_key:
             written["profile"].append(prof_key)
-        _emit_json({"window": [start_d.isoformat(), end_d.isoformat()], "objects": written})
-        return 0
+        return {"window": [start_d.isoformat(), end_d.isoformat()], "objects": written}
 
     # daily run
     eq_start, eq_end = extraction_window(
@@ -249,22 +262,29 @@ def _cmd_extract(args: argparse.Namespace) -> int:
         if key:
             written[ds].append(key)
 
-    _emit_json({"window": [eq_start.isoformat(), eq_end.isoformat()], "objects": written})
+    return {"window": [eq_start.isoformat(), eq_end.isoformat()], "objects": written}
+
+
+def _cmd_extract(args: argparse.Namespace) -> int:
+    settings = PipelineSettings()
+    _emit_json(_execute_extract(args, settings))
     return 0
 
 
-def _cmd_detect_revisions(args: argparse.Namespace) -> int:
-    settings = PipelineSettings()
-    run_id, target_date, ingestion_date, run_type, attempt = _resolve_common_context(args)
+def _execute_detect_revisions(
+    args: argparse.Namespace,
+    settings: PipelineSettings,
+    *,
+    ctx: tuple[str, dt.date, dt.date, str, int] | None = None,
+) -> dict[str, object]:
+    run_id, target_date, ingestion_date, run_type, attempt = ctx or _resolve_common_context(args)
     if run_type == "backfill":
-        _emit_json({"revised_symbols": [], "revisions": 0})
-        return 0
+        return {"revised_symbols": [], "revisions": 0}
 
     lake = AppendOnlyParquetLake.from_settings(settings)
     rows = lake.read_run("equity", run_type="daily", ingestion_date=ingestion_date, run_id=run_id)
     if not rows:
-        _emit_json({"revised_symbols": [], "revisions": 0})
-        return 0
+        return {"revised_symbols": [], "revisions": 0}
 
     bars = [
         EquityBar.model_validate({k: v for k, v in r.items() if k not in {"_part", "_row_index"}})
@@ -316,16 +336,23 @@ def _cmd_detect_revisions(args: argparse.Namespace) -> int:
             part=0,
         )
 
-    _emit_json({"revised_symbols": revised_symbols, "revisions": len(revisions)})
+    return {"revised_symbols": revised_symbols, "revisions": len(revisions)}
+
+
+def _cmd_detect_revisions(args: argparse.Namespace) -> int:
+    settings = PipelineSettings()
+    _emit_json(_execute_detect_revisions(args, settings))
     return 0
 
 
-def _cmd_load_bronze(args: argparse.Namespace) -> int:
-    settings = PipelineSettings()
-    run_id, _target_date, ingestion_date, run_type, _attempt = _resolve_common_context(args)
-    raw_rev_json = (args.revised_symbols_json or os.getenv("REVISED_SYMBOLS_JSON") or "").strip()
-    revised_symbols: list[str] = json.loads(raw_rev_json) if raw_rev_json else []
-
+def _execute_load_bronze(
+    args: argparse.Namespace,
+    settings: PipelineSettings,
+    *,
+    revised_symbols: list[str],
+    ctx: tuple[str, dt.date, dt.date, str, int] | None = None,
+) -> dict[str, object]:
+    run_id, _target_date, ingestion_date, run_type, _attempt = ctx or _resolve_common_context(args)
     lake = AppendOnlyParquetLake.from_settings(settings)
     loader = _make_bronze_loader(settings)
 
@@ -383,13 +410,18 @@ def _cmd_load_bronze(args: argparse.Namespace) -> int:
         ]
         revisions_logged = loader.log_revisions(revisions, run_id=run_id)
 
-    _emit_json(
-        {
-            "rows": row_counts,
-            "reloaded": reloaded_count,
-            "revisions_logged": revisions_logged,
-        }
-    )
+    return {
+        "rows": row_counts,
+        "reloaded": reloaded_count,
+        "revisions_logged": revisions_logged,
+    }
+
+
+def _cmd_load_bronze(args: argparse.Namespace) -> int:
+    settings = PipelineSettings()
+    raw_rev_json = (args.revised_symbols_json or os.getenv("REVISED_SYMBOLS_JSON") or "").strip()
+    revised_symbols: list[str] = json.loads(raw_rev_json) if raw_rev_json else []
+    _emit_json(_execute_load_bronze(args, settings, revised_symbols=revised_symbols))
     return 0
 
 
@@ -423,6 +455,37 @@ def _parse_full_refresh_symbols(raw: str | None) -> list[str]:
     return validated
 
 
+def _dbt_vars(
+    settings: PipelineSettings,
+    *,
+    recompute_from: str = "",
+    full_refresh_symbols: Sequence[str] = (),
+) -> dict[str, object]:
+    vars_dict: dict[str, object] = {
+        "history_start_date": settings.history_start_date.isoformat(),
+        "warmup_start_date": settings.warmup_start_date.isoformat(),
+        "max_fx_staleness_days": settings.max_fx_staleness_days,
+        "data_source_mode": settings.data_source_mode,
+    }
+    if recompute_from:
+        vars_dict["recompute_from_date"] = recompute_from
+    if full_refresh_symbols:
+        vars_dict["full_refresh_symbols"] = list(full_refresh_symbols)
+    return vars_dict
+
+
+def _parse_tables(raw: str | None) -> tuple[str, ...]:
+    text = (raw or "").strip()
+    if not text:
+        return GOLD_TABLES
+    if text.startswith("["):
+        loaded = json.loads(text)
+        if not isinstance(loaded, list):
+            raise ValueError("--tables JSON must be a list of table names")
+        return tuple(str(item).strip() for item in loaded if str(item).strip())
+    return tuple(part.strip() for part in text.split(",") if part.strip())
+
+
 def _cmd_dbt(args: argparse.Namespace) -> int:
     settings = PipelineSettings()
     recompute_from = _parse_recompute_from(
@@ -434,17 +497,11 @@ def _cmd_dbt(args: argparse.Namespace) -> int:
         else os.getenv("FULL_REFRESH_SYMBOLS_JSON")
     )
     full_refresh_symbols = _parse_full_refresh_symbols(raw_frs)
-
-    vars_dict: dict[str, object] = {
-        "history_start_date": settings.history_start_date.isoformat(),
-        "warmup_start_date": settings.warmup_start_date.isoformat(),
-        "max_fx_staleness_days": settings.max_fx_staleness_days,
-        "data_source_mode": settings.data_source_mode,
-    }
-    if recompute_from:
-        vars_dict["recompute_from_date"] = recompute_from
-    if full_refresh_symbols:
-        vars_dict["full_refresh_symbols"] = full_refresh_symbols
+    vars_dict = _dbt_vars(
+        settings,
+        recompute_from=recompute_from,
+        full_refresh_symbols=full_refresh_symbols,
+    )
 
     run_dbt(
         args.cmd,
@@ -465,7 +522,63 @@ def _cmd_dbt(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_publish(args: argparse.Namespace) -> int:
+    settings = PipelineSettings()
+    tables = _parse_tables(args.tables)
+    counts = publish_gold(
+        settings.pg_dsn.get_secret_value(),
+        tables=tables,
+        staging_schema=args.staging_schema,
+        mart_schema=args.mart_schema,
+    )
+    _emit_json({"published": counts})
+    return 0
+
+
+def _cmd_run_window(args: argparse.Namespace) -> int:
+    settings = PipelineSettings()
+    ctx = _resolve_common_context(args)
+    _run_id, _target_date, _ing_date, run_type, _attempt = ctx
+    ext_res = _execute_extract(args, settings, ctx=ctx)
+    rev_res = _execute_detect_revisions(args, settings, ctx=ctx)
+    revised_symbols = cast(list[str], rev_res["revised_symbols"])
+    bronze_res = _execute_load_bronze(args, settings, revised_symbols=revised_symbols, ctx=ctx)
+
+    window_vals = cast(list[str], ext_res["window"])
+    recompute_from = _parse_recompute_from(args.recompute_from)
+    if not recompute_from and run_type != "backfill":
+        recompute_from = window_vals[0]
+
+    vars_dict = _dbt_vars(
+        settings,
+        recompute_from=recompute_from,
+        full_refresh_symbols=revised_symbols,
+    )
+    project_src = Path(args.project_dir)
+    run_dbt("seed", project_src=project_src, vars_dict=vars_dict)
+    run_dbt("build", project_src=project_src, select="+tag:silver", vars_dict=vars_dict)
+    run_dbt(
+        "build",
+        project_src=project_src,
+        select="tag:gold",
+        vars_dict=vars_dict,
+        full_refresh=(run_type == "backfill"),
+    )
+    tables = _parse_tables(args.tables)
+    published = publish_gold(settings.pg_dsn.get_secret_value(), tables=tables)
+    _emit_json(
+        {
+            "window": window_vals,
+            "revised_symbols": revised_symbols,
+            "bronze": bronze_res["rows"],
+            "published": published,
+        }
+    )
+    return 0
+
+
 def _add_common_args(subparser: argparse.ArgumentParser) -> None:
+    subparser.add_argument("--run-id", default=None)
     subparser.add_argument("--target-date", default=None)
     subparser.add_argument("--ingestion-date", default=None)
     subparser.add_argument("--mode", choices=["daily", "backfill"], default=None)
@@ -513,6 +626,20 @@ def build_parser() -> argparse.ArgumentParser:
     dbt_cmd.add_argument("--full-refresh-symbols", default=None)
     dbt_cmd.add_argument("--project-dir", default="dbt_vn_stock")
 
+    pub = sub.add_parser("publish", help="Atomically publish gold_staging tables to gold_marts.")
+    pub.add_argument("--tables", default=None)
+    pub.add_argument("--staging-schema", default="gold_staging")
+    pub.add_argument("--mart-schema", default="gold_marts")
+
+    rw = sub.add_parser("run-window", help="Execute full end-to-end window locally.")
+    _add_common_args(rw)
+    rw.add_argument("--start", default=None)
+    rw.add_argument("--end", default=None)
+    rw.add_argument("--chunk-months", type=int, default=12)
+    rw.add_argument("--recompute-from", default=None)
+    rw.add_argument("--tables", default=None)
+    rw.add_argument("--project-dir", default="dbt_vn_stock")
+
     return parser
 
 
@@ -525,6 +652,8 @@ def main(argv: list[str] | None = None) -> int:
         "detect-revisions": _cmd_detect_revisions,
         "load-bronze": _cmd_load_bronze,
         "dbt": _cmd_dbt,
+        "publish": _cmd_publish,
+        "run-window": _cmd_run_window,
     }
     handler = handlers.get(args.command)
     if handler is None:
