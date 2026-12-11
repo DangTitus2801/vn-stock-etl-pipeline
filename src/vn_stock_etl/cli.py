@@ -577,6 +577,76 @@ def _cmd_run_window(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_backfill(args: argparse.Namespace) -> int:
+    args.mode = "backfill"
+    return _cmd_run_window(args)
+
+
+def _cmd_rebuild_gold(args: argparse.Namespace) -> int:
+    settings = PipelineSettings()
+    recompute_from = _parse_recompute_from(args.recompute_from)
+    full_refresh_symbols = _parse_full_refresh_symbols(args.full_refresh_symbols)
+    vars_dict = _dbt_vars(
+        settings,
+        recompute_from=recompute_from,
+        full_refresh_symbols=full_refresh_symbols,
+    )
+    run_dbt(
+        "build",
+        project_src=Path(args.project_dir),
+        select="tag:gold",
+        vars_dict=vars_dict,
+        full_refresh=bool(args.full_refresh),
+    )
+    published = publish_gold(settings.pg_dsn.get_secret_value(), tables=_parse_tables(args.tables))
+    _emit_json(
+        {
+            "status": "ok",
+            "full_refresh": bool(args.full_refresh),
+            "published": published,
+        }
+    )
+    return 0
+
+
+def _cmd_rebuild_from_lake(args: argparse.Namespace) -> int:
+    settings = PipelineSettings()
+    run_id = args.run_id or f"replay-{dt.datetime.now(TZ_ICT).isoformat()}"
+    lake = AppendOnlyParquetLake.from_settings(settings)
+    loader = _make_bronze_loader(settings)
+
+    specs: tuple[tuple[Literal["equity", "index", "fx", "profile"], tuple[str, ...]], ...] = (
+        ("equity", ("symbol", "trading_date")),
+        ("index", ("index_code", "trading_date")),
+        ("fx", ("base_currency", "quote_currency", "rate_date")),
+        ("profile", ("symbol", "extracted_at")),
+    )
+    row_counts: dict[str, int] = {}
+    for ds, pk_fields in specs:
+        history_rows = lake.read_dataset_history(ds, pk_fields)
+        row_counts[ds] = loader.load_current(
+            ds,
+            history_rows,
+            run_id=run_id,
+            run_type="replay",
+        )
+
+    vars_dict = _dbt_vars(settings)
+    project_src = Path(args.project_dir)
+    run_dbt("seed", project_src=project_src, vars_dict=vars_dict)
+    run_dbt("build", project_src=project_src, select="+tag:silver", vars_dict=vars_dict)
+    run_dbt(
+        "build",
+        project_src=project_src,
+        select="tag:gold",
+        vars_dict=vars_dict,
+        full_refresh=True,
+    )
+    published = publish_gold(settings.pg_dsn.get_secret_value(), tables=_parse_tables(args.tables))
+    _emit_json({"run_id": run_id, "bronze": row_counts, "published": published})
+    return 0
+
+
 def _add_common_args(subparser: argparse.ArgumentParser) -> None:
     subparser.add_argument("--run-id", default=None)
     subparser.add_argument("--target-date", default=None)
@@ -640,6 +710,29 @@ def build_parser() -> argparse.ArgumentParser:
     rw.add_argument("--tables", default=None)
     rw.add_argument("--project-dir", default="dbt_vn_stock")
 
+    bf = sub.add_parser("backfill", help="Run multi-year historical backfill end-to-end.")
+    _add_common_args(bf)
+    bf.add_argument("--start", default=None)
+    bf.add_argument("--end", default=None)
+    bf.add_argument("--chunk-months", type=int, default=12)
+    bf.add_argument("--recompute-from", default=None)
+    bf.add_argument("--tables", default=None)
+    bf.add_argument("--project-dir", default="dbt_vn_stock")
+
+    rg = sub.add_parser("rebuild-gold", help="Rebuild gold_staging and publish gold_marts.")
+    rg.add_argument("--full-refresh", action="store_true")
+    rg.add_argument("--recompute-from", default=None)
+    rg.add_argument("--full-refresh-symbols", default=None)
+    rg.add_argument("--tables", default=None)
+    rg.add_argument("--project-dir", default="dbt_vn_stock")
+
+    rfl = sub.add_parser(
+        "rebuild-from-lake", help="Replay entire warehouse from immutable S3 Parquet lake."
+    )
+    rfl.add_argument("--run-id", default=None)
+    rfl.add_argument("--tables", default=None)
+    rfl.add_argument("--project-dir", default="dbt_vn_stock")
+
     return parser
 
 
@@ -654,6 +747,9 @@ def main(argv: list[str] | None = None) -> int:
         "dbt": _cmd_dbt,
         "publish": _cmd_publish,
         "run-window": _cmd_run_window,
+        "backfill": _cmd_backfill,
+        "rebuild-gold": _cmd_rebuild_gold,
+        "rebuild-from-lake": _cmd_rebuild_from_lake,
     }
     handler = handlers.get(args.command)
     if handler is None:

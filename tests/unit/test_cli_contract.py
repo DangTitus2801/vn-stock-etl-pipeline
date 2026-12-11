@@ -143,3 +143,58 @@ def test_cli_extract_detect_revisions_and_load_bronze_contracts(
     assert cli.main(["load-bronze", "--mode", "backfill"]) == 0
     bf_ld = json.loads(capsys.readouterr().out.strip())
     assert bf_ld["reloaded"] == 0
+
+
+@mock_aws
+def test_cli_backfill_rebuild_gold_and_rebuild_from_lake(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _configure_env(monkeypatch, tmp_path)
+    s3 = boto3.client("s3", region_name="us-east-1")
+    lake = AppendOnlyParquetLake(s3_client=s3, bucket="vn-market-lake")
+    lake.ensure_bucket()
+    monkeypatch.setattr(AppendOnlyParquetLake, "from_settings", classmethod(lambda cls, _s: lake))
+
+    class _FakeReplayLoader:
+        def load_current(self, _ds: str, rows: Any, **_kw: Any) -> int:
+            return len(list(rows))
+
+    monkeypatch.setattr(cli, "_make_bronze_loader", lambda _s: _FakeReplayLoader())
+    dbt_calls: list[tuple[str, str | None, bool]] = []
+    monkeypatch.setattr(
+        cli,
+        "run_dbt",
+        lambda cmd, **kw: dbt_calls.append((cmd, kw.get("select"), bool(kw.get("full_refresh")))),
+    )
+    monkeypatch.setattr(cli, "publish_gold", lambda _dsn, **_kw: {"dim_dates": 5})
+
+    assert cli.main(["rebuild-gold", "--full-refresh"]) == 0
+    rg_out = json.loads(capsys.readouterr().out.strip())
+    assert rg_out == {"status": "ok", "full_refresh": True, "published": {"dim_dates": 5}}
+    assert dbt_calls[-1] == ("build", "tag:gold", True)
+
+    assert cli.main(["rebuild-from-lake", "--run-id", "replay-1"]) == 0
+    rfl_out = json.loads(capsys.readouterr().out.strip())
+    assert rfl_out["run_id"] == "replay-1"
+    assert rfl_out["published"] == {"dim_dates": 5}
+
+    monkeypatch.setattr(
+        cli,
+        "_execute_extract",
+        lambda *_a, **_kw: {"window": ["2024-01-01", "2024-01-31"], "objects": {}},
+    )
+    monkeypatch.setattr(
+        cli,
+        "_execute_detect_revisions",
+        lambda *_a, **_kw: {"revised_symbols": [], "revisions": 0},
+    )
+    monkeypatch.setattr(
+        cli,
+        "_execute_load_bronze",
+        lambda *_a, **_kw: {"rows": {"equity": 10}, "reloaded": 0, "revisions_logged": 0},
+    )
+    assert cli.main(["backfill", "--start", "2024-01-01", "--end", "2024-01-31"]) == 0
+    bf_out = json.loads(capsys.readouterr().out.strip())
+    assert bf_out["bronze"] == {"equity": 10}

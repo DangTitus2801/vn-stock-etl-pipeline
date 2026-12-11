@@ -33,8 +33,57 @@ models:
         tests:
           - not_null
 
+  - name: fct_fx_rates_daily
+    description: Daily reporting FX rates forward-filled up to max_fx_staleness_days.
+    columns:
+      - name: date_key
+        tests:
+          - not_null
+          - unique
+          - relationships:
+              arguments:
+                to: ref('dim_dates')
+                field: date_key
+      - name: rate_date
+        tests:
+          - not_null
+          - unique
+      - name: is_forward_filled
+        tests:
+          - not_null
+
+  - name: fct_daily_index_benchmarks
+    description: Daily market benchmark index metrics including rolling SMA and 52-week bounds.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - index_code
+              - trading_date
+    columns:
+      - name: index_date_sk
+        tests:
+          - not_null
+          - unique
+      - name: date_key
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_dates')
+                field: date_key
+      - name: index_code
+        tests:
+          - not_null
+      - name: trading_date
+        tests:
+          - not_null
+      - name: close_points
+        tests:
+          - not_null
+
   - name: fct_daily_stock_metrics
-    description: Initial daily VN30 equity fact table in VND and USD.
+    description: Daily VN30 equity fact table with technical indicators, FX normalization, and VNINDEX excess return.
     tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -67,5 +116,14 @@ models:
         tests:
           - not_null
       - name: close_adj_vnd
+        tests:
+          - not_null
+      - name: is_flat_candle
+        tests:
+          - not_null
+      - name: turnover_proxy_vnd
+        tests:
+          - not_null
+      - name: fx_is_forward_filled
         tests:
           - not_null

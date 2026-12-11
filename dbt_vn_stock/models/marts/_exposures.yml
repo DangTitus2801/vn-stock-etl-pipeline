@@ -1,0 +1,17 @@
+version: 2
+
+exposures:
+  - name: metabase_vn30_executive_dashboard
+    label: VN30 Market & FX Executive Dashboard
+    type: dashboard
+    maturity: medium
+    description: Read-only Metabase BI dashboard querying gold_marts via bi_reader role.
+    owner:
+      name: Data Engineering Team
+      email: data-engineering@example.com
+    depends_on:
+      - ref('dim_dates')
+      - ref('dim_companies')
+      - ref('fct_fx_rates_daily')
+      - ref('fct_daily_index_benchmarks')
+      - ref('fct_daily_stock_metrics')

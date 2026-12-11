@@ -3,16 +3,13 @@
 with bounds as (
     select
         date '{{ var("warmup_start_date") }}' as start_date,
-        greatest(
-            current_date,
-            coalesce(
-                (
-                    select max(idx.trading_date)
-                    from {{ ref('stg_index_ohlcv') }} as idx
-                    where idx.index_code = 'VNINDEX'
-                ),
-                date '{{ var("history_start_date") }}'
-            )
+        coalesce(
+            (
+                select max(idx.trading_date)
+                from {{ ref('stg_index_ohlcv') }} as idx
+                where idx.index_code = 'VNINDEX'
+            ),
+            date '{{ var("history_start_date") }}'
         ) as end_date
 ),
 
