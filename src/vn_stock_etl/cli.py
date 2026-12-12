@@ -556,13 +556,24 @@ def _cmd_run_window(args: argparse.Namespace) -> int:
     )
     project_src = Path(args.project_dir)
     run_dbt("seed", project_src=project_src, vars_dict=vars_dict)
-    run_dbt("build", project_src=project_src, select="+tag:silver", vars_dict=vars_dict)
     run_dbt(
         "build",
+        project_src=project_src,
+        select="+tag:silver",
+        vars_dict=vars_dict,
+    )
+    run_dbt(
+        "run",
         project_src=project_src,
         select="tag:gold",
         vars_dict=vars_dict,
         full_refresh=(run_type == "backfill"),
+    )
+    run_dbt(
+        "test",
+        project_src=project_src,
+        select="tag:gold",
+        vars_dict=vars_dict,
     )
     tables = _parse_tables(args.tables)
     published = publish_gold(settings.pg_dsn.get_secret_value(), tables=tables)
@@ -592,11 +603,17 @@ def _cmd_rebuild_gold(args: argparse.Namespace) -> int:
         full_refresh_symbols=full_refresh_symbols,
     )
     run_dbt(
-        "build",
+        "run",
         project_src=Path(args.project_dir),
         select="tag:gold",
         vars_dict=vars_dict,
         full_refresh=bool(args.full_refresh),
+    )
+    run_dbt(
+        "test",
+        project_src=Path(args.project_dir),
+        select="tag:gold",
+        vars_dict=vars_dict,
     )
     published = publish_gold(settings.pg_dsn.get_secret_value(), tables=_parse_tables(args.tables))
     _emit_json(
@@ -634,13 +651,24 @@ def _cmd_rebuild_from_lake(args: argparse.Namespace) -> int:
     vars_dict = _dbt_vars(settings)
     project_src = Path(args.project_dir)
     run_dbt("seed", project_src=project_src, vars_dict=vars_dict)
-    run_dbt("build", project_src=project_src, select="+tag:silver", vars_dict=vars_dict)
     run_dbt(
         "build",
+        project_src=project_src,
+        select="+tag:silver",
+        vars_dict=vars_dict,
+    )
+    run_dbt(
+        "run",
         project_src=project_src,
         select="tag:gold",
         vars_dict=vars_dict,
         full_refresh=True,
+    )
+    run_dbt(
+        "test",
+        project_src=project_src,
+        select="tag:gold",
+        vars_dict=vars_dict,
     )
     published = publish_gold(settings.pg_dsn.get_secret_value(), tables=_parse_tables(args.tables))
     _emit_json({"run_id": run_id, "bronze": row_counts, "published": published})

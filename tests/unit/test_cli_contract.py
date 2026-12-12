@@ -173,7 +173,7 @@ def test_cli_backfill_rebuild_gold_and_rebuild_from_lake(
     assert cli.main(["rebuild-gold", "--full-refresh"]) == 0
     rg_out = json.loads(capsys.readouterr().out.strip())
     assert rg_out == {"status": "ok", "full_refresh": True, "published": {"dim_dates": 5}}
-    assert dbt_calls[-1] == ("build", "tag:gold", True)
+    assert dbt_calls == [("run", "tag:gold", True), ("test", "tag:gold", False)]
 
     assert cli.main(["rebuild-from-lake", "--run-id", "replay-1"]) == 0
     rfl_out = json.loads(capsys.readouterr().out.strip())

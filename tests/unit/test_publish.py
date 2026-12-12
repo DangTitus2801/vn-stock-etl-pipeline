@@ -173,4 +173,4 @@ def test_cli_publish_and_run_window(
     )
     rw_out = capsys.readouterr().out.strip()
     assert '"equity":30' in rw_out
-    assert dbt_cmds == ["seed", "build", "build"]
+    assert dbt_cmds == ["seed", "build", "run", "test"]
