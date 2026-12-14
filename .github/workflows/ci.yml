@@ -1,0 +1,155 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Lint, Typecheck & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Sync dependencies
+        run: uv sync --locked --dev --extra dbt
+
+      - name: Run quality gate and unit tests
+        run: uv run poe check
+
+      - name: Verify LF line endings and standalone hygiene
+        run: |
+          uv run python - <<'PY'
+          import pathlib, re, subprocess
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          for rel in tracked:
+              raw = pathlib.Path(rel).read_bytes()
+              assert b"\r\n" not in raw, f"CRLF detected in {rel}"
+              txt = raw.decode("utf-8")
+              assert not re.search(r"(?i)\balpha\b", txt), f"Forbidden term in {rel}"
+              if rel != "scripts/manage.ps1":
+                  assert not re.search(r"(?i)(?:\.\.[/\\]workspace|repogit[/\\]workspace)", txt), f"Workspace ref in {rel}"
+          print(f"Verified {len(tracked)} tracked files")
+          PY
+
+  integration:
+    name: Integration Tests & Gold Stability
+    needs: quality
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16.16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_pg_password
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PG_HOST: "127.0.0.1"
+      PG_PORT: "5432"
+      PG_DATABASE: vn_market_dw
+      PG_USER: etl_writer
+      ETL_WRITER_PASSWORD: ci_etl_password
+      BI_READER_PASSWORD: ci_bi_password
+      AIRFLOW_DB_PASSWORD: ci_airflow_password
+      METABASE_DB_PASSWORD: ci_metabase_password
+      PG_DSN: postgresql://etl_writer:ci_etl_password@127.0.0.1:5432/vn_market_dw
+      S3_ENDPOINT_URL: http://127.0.0.1:8333
+      S3_BUCKET: vn-market-lake
+      S3_ACCESS_KEY: ci_s3_access
+      S3_SECRET_KEY: ci_s3_secret
+      DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+      DBT_PACKAGES_DIR: /tmp/dbt_packages
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start SeaweedFS S3 with repository entrypoint
+        run: |
+          docker rm -f ci-seaweedfs || true
+          docker run -d --name ci-seaweedfs -p 127.0.0.1:8333:8333 -p 127.0.0.1:8888:8888 \
+            -e S3_ACCESS_KEY="${S3_ACCESS_KEY}" -e S3_SECRET_KEY="${S3_SECRET_KEY}" \
+            -v "${GITHUB_WORKSPACE}/docker/seaweedfs/entrypoint.sh:/entrypoint.sh:ro" \
+            --entrypoint sh chrislusf/seaweedfs:4.56 /entrypoint.sh
+          for i in $(seq 1 24); do
+            if curl -sf http://127.0.0.1:8888/ >/dev/null; then break; fi
+            sleep 2
+          done
+
+      - name: Initialize PostgreSQL schemas and roles
+        run: |
+          PGPASSWORD=ci_pg_password PGHOST=127.0.0.1 POSTGRES_USER=postgres \
+            bash docker/postgres/01_init.sh
+
+      - name: Install uv and dependencies
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Sync dependencies
+        run: uv sync --locked --dev --extra dbt
+
+      - name: Pre-populate isolated dbt packages cache
+        run: |
+          tmp_dbt=$(mktemp -d)
+          cp -r dbt_vn_stock/* "$tmp_dbt/"
+          DBT_PROFILES_DIR="$tmp_dbt" DBT_LOG_PATH=/tmp/dbt_ci_logs \
+            uv run dbt deps --project-dir "$tmp_dbt" --profiles-dir "$tmp_dbt"
+          mkdir -p "${DBT_PACKAGES_DIR}"
+          cp -r "$tmp_dbt/dbt_packages/"* "${DBT_PACKAGES_DIR}/"
+          rm -rf "$tmp_dbt"
+
+      - name: Run integration test suite
+        run: uv run poe test-int
+
+      - name: Run Gold stability & invariance assertions
+        run: uv run python scripts/ci/assert_gold_stability.py
+
+      - name: Cleanup CI SeaweedFS container
+        if: always()
+        run: docker rm -f ci-seaweedfs || true
+
+  dags:
+    name: Airflow 3 DAG Integrity Tests
+    needs: quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Airflow 3 runtime image
+        run: docker build -f airflow/Dockerfile -t vn-stock-etl-airflow:ci .
+
+      - name: Execute DAG integrity and target-date tests inside Airflow container
+        run: |
+          docker run --rm --entrypoint bash \
+            -v "${GITHUB_WORKSPACE}/airflow/dags:/opt/airflow/dags:ro" \
+            -v "${GITHUB_WORKSPACE}/src:/opt/project/src:ro" \
+            -v "${GITHUB_WORKSPACE}/tests/dags:/tmp/dag_tests:ro" \
+            -v "${GITHUB_WORKSPACE}/pyproject.toml:/tmp/pyproject.toml:ro" \
+            -e DAGS_FOLDER=/opt/airflow/dags \
+            -e PYTHONPATH=/tmp/pt:/opt/airflow/dags:/opt/project/src \
+            vn-stock-etl-airflow:ci -c "\
+              mkdir -p /tmp/pt && \
+              uv pip install --python /usr/python/bin/python --target /tmp/pt pytest==8.4.2 --quiet && \
+              python -m pytest /tmp/dag_tests -c /tmp/pyproject.toml -p no:cacheprovider -m airflow -v"
