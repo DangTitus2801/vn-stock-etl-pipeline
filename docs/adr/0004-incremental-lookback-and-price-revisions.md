@@ -31,3 +31,11 @@ We solve both hazards cleanly using a dual-cutoff incremental strategy combined 
 
 - Daily incremental runs never alter frozen pre-recompute indicators for unrevised tickers.
 - Revised tickers are refreshed cleanly end-to-end with a full audit log in `bronze_raw.price_revision_log`.
+
+## Self-Healing Scope Matrix
+
+| Anomaly Type | Detection Mechanism | Automated Scope |
+|---|---|---|
+| Equity split / bonus / dividend > 0.2% & > 20 VND | Overlapping 14-day `PriceRevisionDetector` | Full `warmup_start_date`..`target_date` Parquet + Bronze + Gold symbol reload |
+| Intraday unclosed FX bar at 18:00 ICT | London-date filter in `stg_fx_rates` + `T+1` overlap | Uses `T-1` closed FX on day `T`, self-heals to actual day-`T` FX on day `T+1` |
+| Small cash dividend (< 0.2%) or > 14-day index/FX restatement | Out of automated detector window | Resolved via manual `mode=backfill` run |

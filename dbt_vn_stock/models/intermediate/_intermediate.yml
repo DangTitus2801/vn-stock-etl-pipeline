@@ -47,7 +47,7 @@ models:
     tests:
       - dbt_utils.expression_is_true:
           arguments:
-            expression: "(usd_vnd_rate is null or usd_vnd_rate between 15000 and 40000) and (eur_vnd_rate is null or eur_vnd_rate between 15000 and 50000) and (jpy_vnd_rate is null or jpy_vnd_rate between 50 and 400)"
+            expression: "(usd_vnd_rate is null or usd_vnd_rate between 18000 and 35000) and (eur_vnd_rate is null or eur_vnd_rate between 20000 and 42000) and (jpy_vnd_rate is null or jpy_vnd_rate between 100 and 300)"
     columns:
       - name: rate_date
         tests:

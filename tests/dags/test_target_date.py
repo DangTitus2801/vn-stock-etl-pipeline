@@ -9,15 +9,20 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("airflow")
 pytestmark = pytest.mark.airflow
 
-_DAGS_DIR = os.getenv("DAGS_FOLDER", str(Path(__file__).resolve().parents[2] / "airflow" / "dags"))
-if _DAGS_DIR not in sys.path:
-    sys.path.insert(0, _DAGS_DIR)
+
+def _ensure_dags_on_path() -> None:
+    dags_dir = os.getenv(
+        "DAGS_FOLDER", str(Path(__file__).resolve().parents[2] / "airflow" / "dags")
+    )
+    if dags_dir not in sys.path:
+        sys.path.insert(0, dags_dir)
 
 
 def test_resolve_ict_date_handles_utc_midnight_and_backfill_override() -> None:
+    pytest.importorskip("airflow")
+    _ensure_dags_on_path()
     from vn_stock_pipeline import resolve_ict_date
 
     # 18:30 UTC is 01:30 ICT next calendar day
@@ -32,6 +37,8 @@ def test_resolve_ict_date_handles_utc_midnight_and_backfill_override() -> None:
 
 
 def test_should_continue_after_calendar_gate() -> None:
+    pytest.importorskip("airflow")
+    _ensure_dags_on_path()
     from vn_stock_pipeline import should_continue_after_calendar
 
     assert should_continue_after_calendar('{"status":"TRADING","equity_coverage":30}') is True

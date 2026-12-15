@@ -21,10 +21,13 @@ with scoped_input as (
         eq.low_adj_vnd,
         eq.close_adj_vnd,
         eq.volume,
-        cal.session_seq
+        cal.session_seq,
+        fd.first_trading_date
     from {{ ref('stg_equity_ohlcv') }} as eq
     inner join {{ ref('int_trading_calendar') }} as cal
         on eq.trading_date = cal.calendar_date
+    left join {{ ref('int_equity_first_dates') }} as fd
+        on eq.symbol = fd.symbol
     {% if is_incremental() and (rf | length > 0) %}
         where (
             eq.trading_date >= (date '{{ rf }}' - interval '{{ lookback }} days')::date
@@ -50,6 +53,7 @@ with_lags as (
         si.close_adj_vnd,
         si.volume,
         si.session_seq,
+        si.first_trading_date,
         lag(si.close_adj_vnd) over (
             partition by si.symbol
             order by si.trading_date
@@ -71,6 +75,7 @@ with_returns as (
         wl.close_adj_vnd,
         wl.volume,
         wl.prev_close_vnd,
+        wl.first_trading_date,
         case
             when wl.prev_session_seq is not null and wl.session_seq is not null
                 then (wl.session_seq - wl.prev_session_seq - 1)::integer
@@ -178,36 +183,52 @@ windowed as (
         end as volatility_20d_pct,
         case
             when
-                count(*) over (
-                    partition by wr.symbol
-                    order by wr.trading_date
-                    rows between 251 preceding and current row
-                ) >= 200
+                wr.first_trading_date is not null
+                and (wr.trading_date - wr.first_trading_date) >= 364
                 then round(
                     max(wr.high_adj_vnd) over (
                         partition by wr.symbol
                         order by wr.trading_date
-                        rows between 251 preceding and current row
+                        range between interval '364 days' preceding and current row
                     )::numeric,
                     2
                 )
         end as high_52w_vnd,
         case
             when
-                count(*) over (
-                    partition by wr.symbol
-                    order by wr.trading_date
-                    rows between 251 preceding and current row
-                ) >= 200
+                wr.first_trading_date is not null
+                and (wr.trading_date - wr.first_trading_date) >= 364
                 then round(
                     min(wr.low_adj_vnd) over (
                         partition by wr.symbol
                         order by wr.trading_date
-                        rows between 251 preceding and current row
+                        range between interval '364 days' preceding and current row
                     )::numeric,
                     2
                 )
-        end as low_52w_vnd
+        end as low_52w_vnd,
+        case
+            when
+                count(*) over (
+                    partition by wr.symbol
+                    order by wr.trading_date
+                    rows between 20 preceding and 1 preceding
+                ) = 20
+                then round(
+                    (
+                        wr.volume::numeric
+                        / nullif(
+                            avg(wr.volume) over (
+                                partition by wr.symbol
+                                order by wr.trading_date
+                                rows between 20 preceding and 1 preceding
+                            ),
+                            0
+                        )
+                    ),
+                    4
+                )
+        end as volume_ratio_20d
     from with_returns as wr
 ),
 
@@ -231,6 +252,7 @@ in_scope as (
         w.volatility_20d_pct,
         w.high_52w_vnd,
         w.low_52w_vnd,
+        w.volume_ratio_20d,
         w.turnover_proxy_vnd
     from windowed as w
     where
@@ -272,6 +294,7 @@ select
     s.volatility_20d_pct::numeric(10, 4) as volatility_20d_pct,
     s.high_52w_vnd::numeric(18, 2) as high_52w_vnd,
     s.low_52w_vnd::numeric(18, 2) as low_52w_vnd,
+    s.volume_ratio_20d::numeric(10, 4) as volume_ratio_20d,
     s.turnover_proxy_vnd::numeric(24, 2) as turnover_proxy_vnd,
     fx.usd_vnd_rate,
     case

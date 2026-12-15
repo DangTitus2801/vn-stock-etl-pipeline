@@ -131,6 +131,9 @@ See [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
 - **Observed-History SCD2:** Company metadata tracks changes observed from daily snapshots onward (`observed_from_date = 1900-01-01` for initial snapshots), not retrospective corporate registry filings.
 - **Turnover Proxy (`turnover_proxy_vnd` / `turnover_proxy_usd`):** Calculated as `close_adj_vnd * volume`. Because upstream split adjustments scale historical prices downward while leaving raw traded share counts intact, pre-split turnover understates historical nominal traded value.
 - **Excess Return vs VNINDEX (`excess_return_vs_vnindex_pct`):** Computed as raw `daily_return_pct - benchmark_return_pct` using price-only `VNINDEX` vs dividend-adjusted equities; this metric is neither risk-adjusted nor total-return adjusted.
+- **Day-T FX & JPY Triangulation:** At `18:00 ICT`, same-day `Europe/London` FX bars are still open and excluded until the next run (`T+1`), so `close_adj_usd` temporarily uses `T-1` FX (`fx_is_forward_filled = TRUE`) before automatically updating on `T+1`. `jpy_vnd_rate` is derived as `USD/VND / USD/JPY` (~`0.3%` spread vs spot JPY/VND quotes).
+- **Price Revision Threshold & Synthetic Test Scenario:** `PriceRevisionDetector` triggers automated full-ticker reloads only for equities diverging by `> 0.2%` relative and `> 20 VND` absolute close difference; small cash dividends under `0.2%` and historical benchmark/FX revisions older than 14 days require manual `mode=backfill`. The `synthetic_price_revision_3pct` fixture scenario is strictly a CI test harness trigger.
+- **Public API Usage & Disclaimer:** Data adapters call unauthenticated public market endpoints (`DNSE`, `Yahoo Finance`, `Simplize`) purely for educational / portfolio engineering purposes with exponential backoff (`tenacity`); production commercial deployments should substitute licensed market data feeds obeying vendor Terms of Service.
 
 ## Further Documentation
 

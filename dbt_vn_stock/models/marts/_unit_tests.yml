@@ -48,6 +48,11 @@ unit_tests:
           - {calendar_date: "2024-01-12", session_seq: 10}
           - {calendar_date: "2024-01-15", session_seq: 11}
           - {calendar_date: "2024-01-16", session_seq: 12}
+      - input: ref('int_equity_first_dates')
+        rows:
+          - {symbol: "FPT", first_trading_date: "2024-01-15"}
+          - {symbol: "VJC", first_trading_date: "2024-01-12"}
+          - {symbol: "VCB", first_trading_date: "2024-01-15"}
       - input: ref('dim_dates')
         rows:
           - {date_key: 20240112, calendar_date: "2024-01-12"}
@@ -71,11 +76,11 @@ unit_tests:
           - {index_code: "VNINDEX", trading_date: "2024-01-16", benchmark_return_pct: 1.0000}
     expect:
       rows:
-        - {symbol: "FPT", trading_date: "2024-01-15", company_sk: "fpt_v1", gap_sessions: null, daily_return_pct: null, is_flat_candle: false, fx_is_forward_filled: false, excess_return_vs_vnindex_pct: null}
-        - {symbol: "FPT", trading_date: "2024-01-16", company_sk: "fpt_v2", gap_sessions: 0, daily_return_pct: 2.0000, is_flat_candle: false, fx_is_forward_filled: true, excess_return_vs_vnindex_pct: 1.0000}
-        - {symbol: "VCB", trading_date: "2024-01-15", company_sk: "vcb_v1", gap_sessions: null, daily_return_pct: null, is_flat_candle: true, fx_is_forward_filled: false, excess_return_vs_vnindex_pct: null}
-        - {symbol: "VJC", trading_date: "2024-01-12", company_sk: "vjc_v1", gap_sessions: null, daily_return_pct: null, is_flat_candle: false, fx_is_forward_filled: false, excess_return_vs_vnindex_pct: null}
-        - {symbol: "VJC", trading_date: "2024-01-16", company_sk: "vjc_v1", gap_sessions: 1, daily_return_pct: null, is_flat_candle: false, fx_is_forward_filled: true, excess_return_vs_vnindex_pct: null}
+        - {symbol: "FPT", trading_date: "2024-01-15", company_sk: "fpt_v1", gap_sessions: null, daily_return_pct: null, is_flat_candle: false, high_52w_vnd: null, fx_is_forward_filled: false, excess_return_vs_vnindex_pct: null}
+        - {symbol: "FPT", trading_date: "2024-01-16", company_sk: "fpt_v2", gap_sessions: 0, daily_return_pct: 2.0000, is_flat_candle: false, high_52w_vnd: null, fx_is_forward_filled: true, excess_return_vs_vnindex_pct: 1.0000}
+        - {symbol: "VCB", trading_date: "2024-01-15", company_sk: "vcb_v1", gap_sessions: null, daily_return_pct: null, is_flat_candle: true, high_52w_vnd: null, fx_is_forward_filled: false, excess_return_vs_vnindex_pct: null}
+        - {symbol: "VJC", trading_date: "2024-01-12", company_sk: "vjc_v1", gap_sessions: null, daily_return_pct: null, is_flat_candle: false, high_52w_vnd: null, fx_is_forward_filled: false, excess_return_vs_vnindex_pct: null}
+        - {symbol: "VJC", trading_date: "2024-01-16", company_sk: "vjc_v1", gap_sessions: 1, daily_return_pct: null, is_flat_candle: false, high_52w_vnd: null, fx_is_forward_filled: true, excess_return_vs_vnindex_pct: null}
 
   - name: test_fct_stock_metrics_incremental_preserves_lookback
     model: fct_daily_stock_metrics
@@ -84,13 +89,13 @@ unit_tests:
         is_incremental: true
       vars:
         history_start_date: "2024-01-01"
-        recompute_from_date: "2024-01-20"
+        recompute_from_date: "2024-01-21"
         full_refresh_symbols: []
         lookback_calendar_days: 450
     given:
       - input: this
         rows:
-          - {symbol: "ACB", trading_date: "2024-01-19"}
+          - {symbol: "ACB", trading_date: "2024-01-20"}
       - input: ref('stg_equity_ohlcv')
         rows:
           - {symbol: "ACB", trading_date: "2024-01-01", open_adj_vnd: 20000.00, high_adj_vnd: 20500.00, low_adj_vnd: 19500.00, close_adj_vnd: 20000.00, volume: 100}
@@ -112,7 +117,8 @@ unit_tests:
           - {symbol: "ACB", trading_date: "2024-01-17", open_adj_vnd: 20000.00, high_adj_vnd: 20500.00, low_adj_vnd: 19500.00, close_adj_vnd: 20000.00, volume: 100}
           - {symbol: "ACB", trading_date: "2024-01-18", open_adj_vnd: 20000.00, high_adj_vnd: 20500.00, low_adj_vnd: 19500.00, close_adj_vnd: 20000.00, volume: 100}
           - {symbol: "ACB", trading_date: "2024-01-19", open_adj_vnd: 20000.00, high_adj_vnd: 20500.00, low_adj_vnd: 19500.00, close_adj_vnd: 20000.00, volume: 100}
-          - {symbol: "ACB", trading_date: "2024-01-20", open_adj_vnd: 22000.00, high_adj_vnd: 22500.00, low_adj_vnd: 21500.00, close_adj_vnd: 22000.00, volume: 200}
+          - {symbol: "ACB", trading_date: "2024-01-20", open_adj_vnd: 20000.00, high_adj_vnd: 20500.00, low_adj_vnd: 19500.00, close_adj_vnd: 20000.00, volume: 100}
+          - {symbol: "ACB", trading_date: "2024-01-21", open_adj_vnd: 22000.00, high_adj_vnd: 22500.00, low_adj_vnd: 21500.00, close_adj_vnd: 22000.00, volume: 200}
       - input: ref('int_trading_calendar')
         rows:
           - {calendar_date: "2024-01-01", session_seq: 1}
@@ -135,18 +141,22 @@ unit_tests:
           - {calendar_date: "2024-01-18", session_seq: 18}
           - {calendar_date: "2024-01-19", session_seq: 19}
           - {calendar_date: "2024-01-20", session_seq: 20}
+          - {calendar_date: "2024-01-21", session_seq: 21}
+      - input: ref('int_equity_first_dates')
+        rows:
+          - {symbol: "ACB", first_trading_date: "2024-01-01"}
       - input: ref('dim_dates')
         rows:
-          - {date_key: 20240120, calendar_date: "2024-01-20"}
+          - {date_key: 20240121, calendar_date: "2024-01-21"}
       - input: ref('dim_companies')
         rows:
           - {company_sk: "acb_v1", symbol: "ACB", observed_from_date: "1900-01-01", observed_to_date: "9999-12-31"}
       - input: ref('fct_fx_rates_daily')
         rows:
-          - {rate_date: "2024-01-20", usd_vnd_rate: 25000.000000, is_forward_filled: false}
+          - {rate_date: "2024-01-21", usd_vnd_rate: 25000.000000, is_forward_filled: false}
       - input: ref('fct_daily_index_benchmarks')
         rows:
-          - {index_code: "VNINDEX", trading_date: "2024-01-20", benchmark_return_pct: 1.0000}
+          - {index_code: "VNINDEX", trading_date: "2024-01-21", benchmark_return_pct: 1.0000}
     expect:
       rows:
-        - {symbol: "ACB", trading_date: "2024-01-20", sma_20_vnd: 20100.00, daily_return_pct: 10.0000}
+        - {symbol: "ACB", trading_date: "2024-01-21", sma_20_vnd: 20100.00, daily_return_pct: 10.0000, volume_ratio_20d: 2.0000, high_52w_vnd: null}

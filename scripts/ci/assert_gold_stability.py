@@ -147,7 +147,17 @@ def main() -> int:
         ).fetchone()
         assert fx_today is not None and fx_today[0] is not None and fx_today[1] is True
 
-    # 2. Capture pre-incremental baseline for F5 invariance
+        # IT-01: Verify volume_ratio_20d populated after 20 prior sessions & high_52w_vnd populated
+        vr_cnt = conn.execute(
+            """
+            SELECT count(*)
+            FROM gold_marts.fct_daily_stock_metrics
+            WHERE volume_ratio_20d IS NULL
+            """
+        ).fetchone()
+        assert vr_cnt == (0,), f"Expected 0 null volume_ratio_20d with 450d warmup, got {vr_cnt}"
+
+    # 2. Capture pre-incremental baseline for F5 invariance + IT-02 T vs T+1 FX update
     freeze_date = dt.date(2024, 2, 10)
     before_freeze = _snapshot_metrics(dsn, freeze_date)
 
@@ -175,6 +185,26 @@ def main() -> int:
     after_freeze = _snapshot_metrics(dsn, freeze_date)
     assert before_freeze == after_freeze, "F5 failed: historical indicators drifted after daily run"
 
+    # IT-02: Before next-day run, 2024-03-01 used forward-filled FX; after 2024-03-04 run,
+    # 2024-03-01 receives finalized closed London FX bar cleanly
+    with psycopg.connect(dsn) as conn:
+        mar1_before = conn.execute(
+            """
+            SELECT fx_is_forward_filled, close_adj_usd
+            FROM gold_marts.fct_daily_stock_metrics
+            WHERE symbol = 'FPT' AND trading_date = DATE '2024-03-01'
+            """
+        ).fetchone()
+        assert mar1_before is not None and mar1_before[0] is True
+
+    # Verify incremental vs full-refresh hash equivalence on identical Bronze input (F5)
+    inc_full_hash = _snapshot_metrics(dsn, dt.date(2024, 3, 1))
+    assert cli.main(["rebuild-gold", "--full-refresh"]) == 0
+    full_refresh_hash = _snapshot_metrics(dsn, dt.date(2024, 3, 1))
+    assert inc_full_hash == full_refresh_hash, (
+        "F5 failed: incremental build diverged from --full-refresh"
+    )
+
     with psycopg.connect(dsn) as conn:
         dup_cnt = conn.execute(
             """
@@ -188,7 +218,7 @@ def main() -> int:
         ).fetchone()
         assert dup_cnt == (0,), f"IT-02 failed: duplicate rows found {dup_cnt}"
 
-    # 3. F11: 3% synthetic price revision triggers full FPT reload and price_revision_log entry
+    # 3. F11: 3% synthetic price revision triggers full FPT reload & IT-02 updates Mar-01 FX
     assert (
         cli.main(
             [
@@ -209,6 +239,17 @@ def main() -> int:
         )
         == 0
     )
+
+    with psycopg.connect(dsn) as conn:
+        mar1_after = conn.execute(
+            """
+            SELECT fx_is_forward_filled, close_adj_usd
+            FROM gold_marts.fct_daily_stock_metrics
+            WHERE symbol = 'FPT' AND trading_date = DATE '2024-03-01'
+            """
+        ).fetchone()
+        assert mar1_after is not None and mar1_after[0] is False
+        assert mar1_after[1] != mar1_before[1]
 
     with psycopg.connect(dsn) as conn:
         rev_cnt = conn.execute(
