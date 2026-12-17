@@ -127,3 +127,36 @@ models:
       - name: fx_is_forward_filled
         tests:
           - not_null
+      - name: is_vn30_member_on_date
+        tests:
+          - not_null
+
+  - name: fct_sector_daily_summary
+    description: Daily sector breadth, listed vs halted ticker counts, and return/turnover rollups.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - trading_date
+              - icb_industry_name
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "listed_tickers = active_tickers + halted_tickers and listed_tickers > 0"
+    columns:
+      - name: sector_date_sk
+        tests:
+          - not_null
+          - unique
+      - name: date_key
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_dates')
+                field: date_key
+      - name: trading_date
+        tests:
+          - not_null
+      - name: icb_industry_name
+        tests:
+          - not_null

@@ -269,6 +269,28 @@ def main() -> int:
             "FPT reload did not update gold"
         )
 
+        # Stretch S1/S2/S3: VJC halt reflected in fct_sector_daily_summary, membership & runs
+        halted_sector = conn.execute(
+            """
+            SELECT halted_tickers
+            FROM gold_marts.fct_sector_daily_summary
+            WHERE icb_industry_name = 'Financials' AND trading_date = DATE '2024-01-16'
+            """
+        ).fetchone()
+        assert halted_sector == (1,), f"Expected halted VJC in Industrials, got {halted_sector}"
+
+        mem_cnt = conn.execute(
+            """
+            SELECT count(*)
+            FROM gold_marts.fct_daily_stock_metrics
+            WHERE is_vn30_member_on_date = FALSE
+            """
+        ).fetchone()
+        assert mem_cnt == (0,), f"Expected all VN30 seeded symbols flagged true, got {mem_cnt}"
+
+        run_audit_cnt = conn.execute("SELECT count(*) FROM bronze_raw.pipeline_runs").fetchone()
+        assert run_audit_cnt is not None and run_audit_cnt[0] >= 1
+
     report = {
         "status": "ok",
         "baseline_frozen_rows": len(before_freeze),

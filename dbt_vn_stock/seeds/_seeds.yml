@@ -46,3 +46,31 @@ seeds:
       - name: year
         tests:
           - not_null
+
+  - name: vn30_membership
+    description: Historical VN30 index constituent membership intervals across semi-annual reviews.
+    config:
+      column_types:
+        symbol: text
+        effective_from_date: date
+        effective_to_date: date
+        review_cycle: text
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - symbol
+              - effective_from_date
+    columns:
+      - name: symbol
+        tests:
+          - not_null
+      - name: effective_from_date
+        tests:
+          - not_null
+      - name: effective_to_date
+        tests:
+          - not_null
+      - name: review_cycle
+        tests:
+          - not_null

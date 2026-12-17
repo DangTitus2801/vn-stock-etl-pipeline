@@ -15,6 +15,7 @@ GOLD_TABLES: tuple[str, ...] = (
     "fct_fx_rates_daily",
     "fct_daily_index_benchmarks",
     "fct_daily_stock_metrics",
+    "fct_sector_daily_summary",
 )
 
 _ALLOWED_TABLES = frozenset(GOLD_TABLES)

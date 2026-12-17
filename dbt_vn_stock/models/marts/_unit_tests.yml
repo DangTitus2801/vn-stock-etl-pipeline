@@ -74,6 +74,10 @@ unit_tests:
           - {index_code: "VNINDEX", trading_date: "2024-01-12", benchmark_return_pct: 0.2000}
           - {index_code: "VNINDEX", trading_date: "2024-01-15", benchmark_return_pct: 0.5000}
           - {index_code: "VNINDEX", trading_date: "2024-01-16", benchmark_return_pct: 1.0000}
+      - input: ref('vn30_membership')
+        rows:
+          - {symbol: "FPT", effective_from_date: "2022-01-01", effective_to_date: "9999-12-31"}
+          - {symbol: "VCB", effective_from_date: "2022-01-01", effective_to_date: "9999-12-31"}
     expect:
       rows:
         - {symbol: "FPT", trading_date: "2024-01-15", company_sk: "fpt_v1", gap_sessions: null, daily_return_pct: null, is_flat_candle: false, high_52w_vnd: null, fx_is_forward_filled: false, excess_return_vs_vnindex_pct: null}
@@ -157,6 +161,9 @@ unit_tests:
       - input: ref('fct_daily_index_benchmarks')
         rows:
           - {index_code: "VNINDEX", trading_date: "2024-01-21", benchmark_return_pct: 1.0000}
+      - input: ref('vn30_membership')
+        rows:
+          - {symbol: "ACB", effective_from_date: "2022-01-01", effective_to_date: "9999-12-31"}
     expect:
       rows:
-        - {symbol: "ACB", trading_date: "2024-01-21", sma_20_vnd: 20100.00, daily_return_pct: 10.0000, volume_ratio_20d: 2.0000, high_52w_vnd: null}
+        - {symbol: "ACB", trading_date: "2024-01-21", sma_20_vnd: 20100.00, daily_return_pct: 10.0000, volume_ratio_20d: 2.0000, high_52w_vnd: null, is_vn30_member_on_date: true}

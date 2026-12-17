@@ -78,6 +78,9 @@ def test_cli_extract_detect_revisions_and_load_bronze_contracts(
             self.calls.append(("log_revisions", len(list(revisions))))
             return len(list(revisions))
 
+        def record_pipeline_run(self, **kwargs: Any) -> None:
+            self.calls.append(("pipeline_run", kwargs.get("command")))
+
     fake_loader = _FakeLoader()
     monkeypatch.setattr(cli, "_make_bronze_loader", lambda _s: fake_loader)
 
@@ -160,6 +163,9 @@ def test_cli_backfill_rebuild_gold_and_rebuild_from_lake(
     class _FakeReplayLoader:
         def load_current(self, _ds: str, rows: Any, **_kw: Any) -> int:
             return len(list(rows))
+
+        def record_pipeline_run(self, **_kw: Any) -> None:
+            return
 
     monkeypatch.setattr(cli, "_make_bronze_loader", lambda _s: _FakeReplayLoader())
     dbt_calls: list[tuple[str, str | None, bool]] = []

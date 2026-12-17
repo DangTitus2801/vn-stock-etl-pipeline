@@ -40,6 +40,7 @@ def _clean_bronze_tables(dsn: str) -> None:
             "raw_fx_rates",
             "raw_company_profiles",
             "price_revision_log",
+            "pipeline_runs",
             "_reload_equity_ohlcv",
             "_dlt_loads",
             "_dlt_pipeline_state",
@@ -155,5 +156,26 @@ def test_bronze_postgres_idempotent_merge_dedup_reload_and_revision_log(
         with psycopg.connect(dsn) as conn:
             rev_cnt = conn.execute("SELECT count(*) FROM bronze_raw.price_revision_log").fetchone()
             assert rev_cnt == (1,)
+
+        # 4. S3 pipeline_runs audit log idempotent on (run_id, command)
+        loader.record_pipeline_run(
+            run_id="r2",
+            command="load-bronze",
+            run_type="daily",
+            target_date=dt.date(2026, 12, 1),
+            status="ok",
+            summary={"equity": 2},
+        )
+        loader.record_pipeline_run(
+            run_id="r2",
+            command="load-bronze",
+            run_type="daily",
+            target_date=dt.date(2026, 12, 1),
+            status="ok",
+            summary={"equity": 2, "reloaded": 2},
+        )
+        with psycopg.connect(dsn) as conn:
+            run_cnt = conn.execute("SELECT count(*) FROM bronze_raw.pipeline_runs").fetchone()
+            assert run_cnt == (1,)
     finally:
         _clean_bronze_tables(dsn)

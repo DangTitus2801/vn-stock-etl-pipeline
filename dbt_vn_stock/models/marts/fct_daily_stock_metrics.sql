@@ -306,6 +306,7 @@ select
             then round((s.turnover_proxy_vnd / fx.usd_vnd_rate)::numeric, 2)
     end::numeric(24, 2) as turnover_proxy_usd,
     coalesce(fx.is_forward_filled, false) as fx_is_forward_filled,
+    coalesce(mem.symbol is not null, false) as is_vn30_member_on_date,
     idx.benchmark_return_pct,
     case
         when s.daily_return_pct is not null and idx.benchmark_return_pct is not null
@@ -322,3 +323,7 @@ left join {{ ref('fct_fx_rates_daily') }} as fx
     on s.trading_date = fx.rate_date
 left join {{ ref('fct_daily_index_benchmarks') }} as idx
     on s.trading_date = idx.trading_date and idx.index_code = 'VNINDEX'
+left join {{ ref('vn30_membership') }} as mem
+    on
+        s.symbol = mem.symbol
+        and s.trading_date between mem.effective_from_date and mem.effective_to_date

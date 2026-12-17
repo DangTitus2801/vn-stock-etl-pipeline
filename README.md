@@ -58,7 +58,8 @@ flowchart LR
 | `dim_companies` | Dimension (SCD2) | 1 row per `(symbol, observed_from_date)` | `company_sk`, `symbol`, `company_name_en`, `icb_industry_name`, `observed_from_date`, `observed_to_date`, `is_backdated`, `is_current` |
 | `fct_fx_rates_daily` | Fact | 1 row per reporting calendar day | `date_key`, `rate_date`, `usd_vnd_rate`, `eur_vnd_rate`, `usd_jpy_rate`, `jpy_vnd_rate`, `is_forward_filled`, `fx_staleness_days` |
 | `fct_daily_index_benchmarks` | Fact | 1 row per `(index_code, trading_date)` | `index_date_sk`, `date_key`, `close_points`, `benchmark_return_pct`, `sma_20_points`, `sma_50_points`, `sma_200_points`, `high_52w_points`, `low_52w_points` |
-| `fct_daily_stock_metrics` | Incremental Fact | 1 row per `(symbol, trading_date)` | `stock_date_sk`, `company_sk`, `date_key`, `close_adj_vnd`, `close_adj_usd`, `daily_return_pct`, `gap_sessions`, `is_flat_candle`, `sma_20/50/200_vnd`, `volatility_20d_pct`, `high_52w_vnd`, `low_52w_vnd`, `turnover_proxy_vnd`, `turnover_proxy_usd`, `benchmark_return_pct`, `excess_return_vs_vnindex_pct` |
+| `fct_daily_stock_metrics` | Incremental Fact | 1 row per `(symbol, trading_date)` | `stock_date_sk`, `company_sk`, `date_key`, `close_adj_vnd`, `close_adj_usd`, `daily_return_pct`, `gap_sessions`, `is_flat_candle`, `is_vn30_member_on_date`, `sma_20/50/200_vnd`, `volatility_20d_pct`, `high_52w_vnd`, `low_52w_vnd`, `volume_ratio_20d`, `turnover_proxy_vnd`, `turnover_proxy_usd`, `benchmark_return_pct`, `excess_return_vs_vnindex_pct` |
+| `fct_sector_daily_summary` | Fact | 1 row per `(trading_date, icb_industry_name)` | `sector_date_sk`, `date_key`, `listed_tickers`, `active_tickers`, `halted_tickers`, `avg_daily_return_pct`, `avg_excess_return_vs_vnindex_pct`, `total_turnover_proxy_usd` |
 
 ## Verified Live Execution Summary
 

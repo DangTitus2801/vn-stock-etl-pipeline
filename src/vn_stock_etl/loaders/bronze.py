@@ -489,3 +489,50 @@ class BronzeLoader:
             )
             res = conn.execute(query).fetchone()
         return res[0] if res and isinstance(res[0], dt.date) else None
+
+    def record_pipeline_run(
+        self,
+        *,
+        run_id: str,
+        command: str,
+        run_type: str,
+        target_date: dt.date | None,
+        status: str,
+        summary: Mapping[str, object],
+        recorded_at: dt.datetime | None = None,
+    ) -> None:
+        """Idempotently record a run summary in bronze_raw.pipeline_runs."""
+        import json
+
+        ts = _normalize_utc(recorded_at or dt.datetime.now(dt.UTC))
+        payload = json.dumps(dict(summary), separators=(",", ":"), sort_keys=True)
+        with psycopg.connect(self._pg_dsn, autocommit=True) as conn:
+            conn.execute("CREATE SCHEMA IF NOT EXISTS bronze_raw")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS bronze_raw.pipeline_runs (
+                    run_id TEXT NOT NULL,
+                    command TEXT NOT NULL,
+                    run_type TEXT NOT NULL,
+                    target_date DATE,
+                    status TEXT NOT NULL,
+                    summary_json TEXT NOT NULL,
+                    recorded_at TIMESTAMPTZ NOT NULL,
+                    PRIMARY KEY (run_id, command)
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO bronze_raw.pipeline_runs (
+                    run_id, command, run_type, target_date, status, summary_json, recorded_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (run_id, command) DO UPDATE SET
+                    run_type = EXCLUDED.run_type,
+                    target_date = EXCLUDED.target_date,
+                    status = EXCLUDED.status,
+                    summary_json = EXCLUDED.summary_json,
+                    recorded_at = EXCLUDED.recorded_at
+                """,
+                (run_id, command, run_type, target_date, status, payload, ts),
+            )

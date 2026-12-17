@@ -15,3 +15,4 @@ exposures:
       - ref('fct_fx_rates_daily')
       - ref('fct_daily_index_benchmarks')
       - ref('fct_daily_stock_metrics')
+      - ref('fct_sector_daily_summary')

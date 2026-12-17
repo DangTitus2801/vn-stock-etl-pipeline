@@ -410,11 +410,20 @@ def _execute_load_bronze(
         ]
         revisions_logged = loader.log_revisions(revisions, run_id=run_id)
 
-    return {
+    summary = {
         "rows": row_counts,
         "reloaded": reloaded_count,
         "revisions_logged": revisions_logged,
     }
+    loader.record_pipeline_run(
+        run_id=run_id,
+        command="load-bronze",
+        run_type=effective_rt,
+        target_date=_target_date,
+        status="ok",
+        summary=summary,
+    )
+    return summary
 
 
 def _cmd_load_bronze(args: argparse.Namespace) -> int:
@@ -671,6 +680,14 @@ def _cmd_rebuild_from_lake(args: argparse.Namespace) -> int:
         vars_dict=vars_dict,
     )
     published = publish_gold(settings.pg_dsn.get_secret_value(), tables=_parse_tables(args.tables))
+    loader.record_pipeline_run(
+        run_id=run_id,
+        command="rebuild-from-lake",
+        run_type="replay",
+        target_date=None,
+        status="ok",
+        summary={"bronze": row_counts, "published": published},
+    )
     _emit_json({"run_id": run_id, "bronze": row_counts, "published": published})
     return 0
 

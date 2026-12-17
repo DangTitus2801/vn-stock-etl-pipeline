@@ -93,3 +93,17 @@ INNER JOIN gold_marts.dim_dates AS d
     ON fx.date_key = d.date_key
 WHERE fx.rate_date >= CURRENT_DATE - INTERVAL '180 days'
 ORDER BY fx.rate_date DESC;
+
+-- 5. Sector Breadth & Halted Constituent Monitor (fct_sector_daily_summary)
+SELECT
+    s.trading_date,
+    s.icb_industry_name,
+    s.listed_tickers,
+    s.active_tickers,
+    s.halted_tickers,
+    s.avg_daily_return_pct,
+    s.avg_excess_return_vs_vnindex_pct,
+    s.total_turnover_proxy_usd
+FROM gold_marts.fct_sector_daily_summary AS s
+ORDER BY s.trading_date DESC, s.total_turnover_proxy_usd DESC NULLS LAST
+LIMIT 150;
