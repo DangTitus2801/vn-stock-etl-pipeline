@@ -204,3 +204,17 @@ def test_cli_backfill_rebuild_gold_and_rebuild_from_lake(
     assert cli.main(["backfill", "--start", "2024-01-01", "--end", "2024-01-31"]) == 0
     bf_out = json.loads(capsys.readouterr().out.strip())
     assert bf_out["bronze"] == {"equity": 10}
+
+
+def test_dbt_vars_propagates_warmup_days(monkeypatch: pytest.MonkeyPatch) -> None:
+    from vn_stock_etl.config import PipelineSettings
+
+    monkeypatch.setenv("S3_ACCESS_KEY", "test")
+    monkeypatch.setenv("S3_SECRET_KEY", "test")
+    monkeypatch.setenv("PG_DSN", "postgresql://u:p@127.0.0.1:5432/db")
+    monkeypatch.setenv("WARMUP_DAYS", "500")
+    settings = PipelineSettings(_env_file=None)
+    dbt_vars = cli._dbt_vars(settings, recompute_from="2024-01-10", full_refresh_symbols=["FPT"])
+    assert dbt_vars["lookback_calendar_days"] == 500
+    assert dbt_vars["recompute_from_date"] == "2024-01-10"
+    assert dbt_vars["full_refresh_symbols"] == ["FPT"]

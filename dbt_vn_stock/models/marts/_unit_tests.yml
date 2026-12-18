@@ -25,6 +25,27 @@ unit_tests:
         - {rate_date: "2024-01-07", usd_vnd_rate: 25000.000000, jpy_vnd_rate: 166.666667, is_forward_filled: true, fx_staleness_days: 5}
         - {rate_date: "2024-01-08", usd_vnd_rate: null, jpy_vnd_rate: null, is_forward_filled: false, fx_staleness_days: 6}
 
+  - name: test_int_fx_multi_pair_staleness_and_forward_fill
+    model: int_fx_rates_daily_filled
+    overrides:
+      vars:
+        max_fx_staleness_days: 5
+    given:
+      - input: ref('int_trading_calendar')
+        rows:
+          - {calendar_date: "2024-01-02"}
+          - {calendar_date: "2024-01-04"}
+      - input: ref('stg_fx_rates')
+        rows:
+          - {base_currency: "USD", quote_currency: "VND", rate_date: "2024-01-02", rate: 25000.000000}
+          - {base_currency: "EUR", quote_currency: "VND", rate_date: "2024-01-02", rate: 27000.000000}
+          - {base_currency: "USD", quote_currency: "JPY", rate_date: "2024-01-02", rate: 150.000000}
+          - {base_currency: "USD", quote_currency: "VND", rate_date: "2024-01-04", rate: 25100.000000}
+    expect:
+      rows:
+        - {rate_date: "2024-01-02", usd_vnd_rate: 25000.000000, eur_vnd_rate: 27000.000000, is_forward_filled: false, fx_staleness_days: 0}
+        - {rate_date: "2024-01-04", usd_vnd_rate: 25100.000000, eur_vnd_rate: 27000.000000, is_forward_filled: true, fx_staleness_days: 2}
+
   - name: test_fct_stock_metrics_full_load_halt_and_scd2
     model: fct_daily_stock_metrics
     overrides:
@@ -71,20 +92,20 @@ unit_tests:
           - {rate_date: "2024-01-16", usd_vnd_rate: 25000.000000, is_forward_filled: true}
       - input: ref('fct_daily_index_benchmarks')
         rows:
-          - {index_code: "VNINDEX", trading_date: "2024-01-12", benchmark_return_pct: 0.2000}
-          - {index_code: "VNINDEX", trading_date: "2024-01-15", benchmark_return_pct: 0.5000}
-          - {index_code: "VNINDEX", trading_date: "2024-01-16", benchmark_return_pct: 1.0000}
+          - {index_code: "VNINDEX", trading_date: "2024-01-12", daily_return_pct: 0.2000}
+          - {index_code: "VNINDEX", trading_date: "2024-01-15", daily_return_pct: 0.5000}
+          - {index_code: "VNINDEX", trading_date: "2024-01-16", daily_return_pct: 1.0000}
       - input: ref('vn30_membership')
         rows:
           - {symbol: "FPT", effective_from_date: "2022-01-01", effective_to_date: "9999-12-31"}
           - {symbol: "VCB", effective_from_date: "2022-01-01", effective_to_date: "9999-12-31"}
     expect:
       rows:
-        - {symbol: "FPT", trading_date: "2024-01-15", company_sk: "fpt_v1", gap_sessions: null, daily_return_pct: null, is_flat_candle: false, high_52w_vnd: null, fx_is_forward_filled: false, excess_return_vs_vnindex_pct: null}
-        - {symbol: "FPT", trading_date: "2024-01-16", company_sk: "fpt_v2", gap_sessions: 0, daily_return_pct: 2.0000, is_flat_candle: false, high_52w_vnd: null, fx_is_forward_filled: true, excess_return_vs_vnindex_pct: 1.0000}
-        - {symbol: "VCB", trading_date: "2024-01-15", company_sk: "vcb_v1", gap_sessions: null, daily_return_pct: null, is_flat_candle: true, high_52w_vnd: null, fx_is_forward_filled: false, excess_return_vs_vnindex_pct: null}
-        - {symbol: "VJC", trading_date: "2024-01-12", company_sk: "vjc_v1", gap_sessions: null, daily_return_pct: null, is_flat_candle: false, high_52w_vnd: null, fx_is_forward_filled: false, excess_return_vs_vnindex_pct: null}
-        - {symbol: "VJC", trading_date: "2024-01-16", company_sk: "vjc_v1", gap_sessions: 1, daily_return_pct: null, is_flat_candle: false, high_52w_vnd: null, fx_is_forward_filled: true, excess_return_vs_vnindex_pct: null}
+        - {symbol: "FPT", trading_date: "2024-01-15", company_sk: "fpt_v1", previous_observation_date: null, gap_sessions: null, daily_return_pct: null, is_flat_candle: false, high_52w_vnd: null, drawdown_52w_pct: null, fx_is_forward_filled: false, excess_return_vs_vnindex_pct: null}
+        - {symbol: "FPT", trading_date: "2024-01-16", company_sk: "fpt_v2", previous_observation_date: "2024-01-15", gap_sessions: 0, daily_return_pct: 2.0000, is_flat_candle: false, high_52w_vnd: null, drawdown_52w_pct: null, fx_is_forward_filled: true, excess_return_vs_vnindex_pct: 1.0000}
+        - {symbol: "VCB", trading_date: "2024-01-15", company_sk: "vcb_v1", previous_observation_date: null, gap_sessions: null, daily_return_pct: null, is_flat_candle: true, high_52w_vnd: null, drawdown_52w_pct: null, fx_is_forward_filled: false, excess_return_vs_vnindex_pct: null}
+        - {symbol: "VJC", trading_date: "2024-01-12", company_sk: "vjc_v1", previous_observation_date: null, gap_sessions: null, daily_return_pct: null, is_flat_candle: false, high_52w_vnd: null, drawdown_52w_pct: null, fx_is_forward_filled: false, excess_return_vs_vnindex_pct: null}
+        - {symbol: "VJC", trading_date: "2024-01-16", company_sk: "vjc_v1", previous_observation_date: "2024-01-12", gap_sessions: 1, daily_return_pct: null, is_flat_candle: false, high_52w_vnd: null, drawdown_52w_pct: null, fx_is_forward_filled: true, excess_return_vs_vnindex_pct: null}
 
   - name: test_fct_stock_metrics_incremental_preserves_lookback
     model: fct_daily_stock_metrics
@@ -160,7 +181,7 @@ unit_tests:
           - {rate_date: "2024-01-21", usd_vnd_rate: 25000.000000, is_forward_filled: false}
       - input: ref('fct_daily_index_benchmarks')
         rows:
-          - {index_code: "VNINDEX", trading_date: "2024-01-21", benchmark_return_pct: 1.0000}
+          - {index_code: "VNINDEX", trading_date: "2024-01-21", daily_return_pct: 1.0000}
       - input: ref('vn30_membership')
         rows:
           - {symbol: "ACB", effective_from_date: "2022-01-01", effective_to_date: "9999-12-31"}

@@ -7,10 +7,37 @@ sources:
     tables:
       - name: raw_equity_ohlcv
         description: Split/dividend-adjusted daily equity OHLCV bars in full VND.
+        config:
+          loaded_at_field: _extracted_at
+          freshness:
+            warn_after:
+              count: 2
+              period: day
+            error_after:
+              count: 4
+              period: day
       - name: raw_index_ohlcv
         description: Daily benchmark index OHLCV bars in index points.
+        config:
+          loaded_at_field: _extracted_at
+          freshness:
+            warn_after:
+              count: 2
+              period: day
+            error_after:
+              count: 4
+              period: day
       - name: raw_fx_rates
         description: Raw daily FX bars from Yahoo Finance.
+        config:
+          loaded_at_field: _extracted_at
+          freshness:
+            warn_after:
+              count: 2
+              period: day
+            error_after:
+              count: 4
+              period: day
       - name: raw_company_profiles
         description: Daily corporate profile extracts from Simplize or fixture provider.
       - name: price_revision_log

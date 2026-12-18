@@ -63,6 +63,10 @@ def _common_cli_env() -> dict[str, str]:
 with DAG(
     dag_id="vn_stock_pipeline",
     description="S3 Parquet Lake -> dlt Bronze -> dbt Silver/SCD2 -> WAP Gold Marts for VN30.",
+    default_args={
+        "retries": 2,
+        "retry_delay": dt.timedelta(minutes=5),
+    },
     schedule=CronTriggerTimetable("0 18 * * 1-5", timezone="Asia/Ho_Chi_Minh"),
     start_date=dt.datetime(2023, 12, 1, tzinfo=_TZ_ICT),
     catchup=False,

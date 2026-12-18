@@ -21,6 +21,13 @@ models:
       - dbt_utils.expression_is_true:
           arguments:
             expression: "observed_from_date <= observed_to_date"
+      - dbt_utils.mutually_exclusive_ranges:
+          arguments:
+            lower_bound_column: observed_from_date
+            upper_bound_column: observed_to_date
+            partition_by: symbol
+            gaps: required
+            zero_length_range_allowed: true
     columns:
       - name: company_sk
         tests:

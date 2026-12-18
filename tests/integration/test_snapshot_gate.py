@@ -96,20 +96,23 @@ def test_gate1_blocks_snapshot_and_scd2_backdates_with_fx_locf(
             run_type="daily",
         )
 
-        profiles = provider.fetch_company_profiles(settings.vn30_symbols)
-        bad_profile = CompanyProfile(
-            symbol="ZZZ",
+        all_profiles = provider.fetch_company_profiles(settings.vn30_symbols)
+        fpt_valid = next(p for p in all_profiles if p.symbol == "FPT")
+        # Omit VRE (seed-driven 30-ticker fallback) and corrupt live FPT (no-masking gate)
+        bad_fpt = CompanyProfile(
+            symbol="FPT",
             name_vi=None,
             name_en=None,
             exchange_code="HOSE",
             icb_industry_code=None,
-            icb_industry_name="Unknown",
+            icb_industry_name="Technology",
             source="fixture",
             extracted_at=as_of,
         )
+        initial_profiles = [p for p in all_profiles if p.symbol not in {"FPT", "VRE"}] + [bad_fpt]
         loader.load_current(
             "profile",
-            _lake_rows_with_idx([*profiles, bad_profile]),
+            _lake_rows_with_idx(initial_profiles),
             run_id="r1",
             run_type="daily",
         )
@@ -131,10 +134,31 @@ def test_gate1_blocks_snapshot_and_scd2_backdates_with_fx_locf(
             ).fetchone()
             assert snp_exists is not None and snp_exists[0] is None
 
-        with psycopg.connect(dsn, autocommit=True) as conn:
-            conn.execute("DELETE FROM bronze_raw.raw_company_profiles WHERE symbol = 'ZZZ'")
+        # Restore valid FPT while leaving VRE absent from live Bronze profiles
+        loader.load_current(
+            "profile",
+            _lake_rows_with_idx([fpt_valid]),
+            run_id="r1-fix",
+            run_type="daily",
+        )
 
         run_dbt("build", select="+tag:silver", vars_dict=dbt_vars)
+
+        with psycopg.connect(dsn) as conn:
+            stg_cnt = conn.execute(
+                "SELECT count(*) FROM silver_stg.stg_company_profiles"
+            ).fetchone()
+            assert stg_cnt == (30,)
+            vre_state = conn.execute(
+                "SELECT has_live_profile, _source "
+                "FROM silver_stg.stg_company_profiles WHERE symbol = 'VRE'"
+            ).fetchone()
+            assert vre_state == (False, "seed")
+            fpt_state = conn.execute(
+                "SELECT has_live_profile, _source "
+                "FROM silver_stg.stg_company_profiles WHERE symbol = 'FPT'"
+            ).fetchone()
+            assert fpt_state == (True, "fixture")
 
         v2_time = dt.datetime(2026, 12, 5, 18, 0, tzinfo=TZ_ICT)
         fpt_v2 = CompanyProfile(

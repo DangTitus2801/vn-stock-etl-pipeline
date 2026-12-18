@@ -102,13 +102,22 @@ models:
       - name: observed_date
         tests:
           - not_null
+      - name: company_name_vi
+        tests:
+          - not_null
       - name: company_name_en
         tests:
           - not_null
       - name: exchange_code
         tests:
           - not_null
+      - name: icb_industry_code
+        tests:
+          - not_null
       - name: icb_industry_name
+        tests:
+          - not_null
+      - name: has_live_profile
         tests:
           - not_null
       - name: _source

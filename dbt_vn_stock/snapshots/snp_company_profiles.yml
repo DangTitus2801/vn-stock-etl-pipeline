@@ -11,4 +11,4 @@ snapshots:
         - exchange_code
         - icb_industry_code
         - icb_industry_name
-      hard_deletes: invalidate
+      hard_deletes: ignore

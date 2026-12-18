@@ -53,6 +53,7 @@ def test_dagbag_loads_vn_stock_pipeline_without_errors() -> None:
 
     for task_id in _EXPECTED_TASKS:
         t = dag.get_task(task_id)
+        assert t.retries == 2
         if task_id in _DW_WRITE_TASKS:
             assert t.pool == "dw_write", f"{task_id} must use dw_write pool"
         else:

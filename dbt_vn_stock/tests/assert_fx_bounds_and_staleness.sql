@@ -16,4 +16,7 @@ where
     or (fx.eur_vnd_rate is not null and (fx.eur_vnd_rate < 20000 or fx.eur_vnd_rate > 42000))
     or (fx.jpy_vnd_rate is not null and (fx.jpy_vnd_rate < 100 or fx.jpy_vnd_rate > 300))
     or (fx.fx_staleness_days is not null and fx.fx_staleness_days > {{ max_staleness }})
-    or (dt.is_trading_day and fx.usd_vnd_rate is null)
+    or (
+        dt.is_trading_day
+        and (fx.usd_vnd_rate is null or fx.eur_vnd_rate is null or fx.jpy_vnd_rate is null)
+    )

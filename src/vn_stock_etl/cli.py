@@ -473,6 +473,7 @@ def _dbt_vars(
     vars_dict: dict[str, object] = {
         "history_start_date": settings.history_start_date.isoformat(),
         "warmup_start_date": settings.warmup_start_date.isoformat(),
+        "lookback_calendar_days": settings.warmup_days,
         "max_fx_staleness_days": settings.max_fx_staleness_days,
         "data_source_mode": settings.data_source_mode,
     }

@@ -117,14 +117,43 @@ def main() -> int:
         # F12 / IT-03: VJC 15-session halt gap & VCB flat candle on 2024-01-10
         vjc_resume = conn.execute(
             """
-            SELECT gap_sessions, daily_return_pct, excess_return_vs_vnindex_pct
+            SELECT gap_sessions, daily_return_pct, excess_return_vs_vnindex_pct,
+                   previous_observation_date, trading_date
             FROM gold_marts.fct_daily_stock_metrics
             WHERE symbol = 'VJC' AND trading_date > DATE '2024-01-14'
             ORDER BY trading_date ASC
             LIMIT 1
             """
         ).fetchone()
-        assert vjc_resume == (15, None, None), f"unexpected VJC resume row: {vjc_resume}"
+        assert vjc_resume is not None and vjc_resume[:3] == (15, None, None), (
+            f"unexpected VJC resume row: {vjc_resume}"
+        )
+        assert vjc_resume[3] is not None and vjc_resume[3] < vjc_resume[4], (
+            f"expected previous_observation_date < trading_date: {vjc_resume}"
+        )
+
+        # Drawdown bounds & benchmark index parity checks
+        dd_chk = conn.execute(
+            """
+            SELECT count(*) FILTER (WHERE drawdown_52w_pct IS NULL), max(drawdown_52w_pct)
+            FROM gold_marts.fct_daily_stock_metrics
+            """
+        ).fetchone()
+        assert dd_chk is not None and dd_chk[0] == 0 and float(dd_chk[1]) <= 0.0, (
+            f"unexpected equity drawdown_52w_pct stats: {dd_chk}"
+        )
+
+        idx_chk = conn.execute(
+            """
+            SELECT count(*) FILTER (WHERE high_52w_points IS NULL OR drawdown_52w_pct IS NULL),
+                   count(*) FILTER (WHERE daily_return_pct IS NOT NULL),
+                   max(drawdown_52w_pct)
+            FROM gold_marts.fct_daily_index_benchmarks
+            """
+        ).fetchone()
+        assert (
+            idx_chk is not None and idx_chk[0] == 0 and idx_chk[1] > 0 and float(idx_chk[2]) <= 0.0
+        ), f"unexpected index benchmark stats: {idx_chk}"
 
         vcb_flat = conn.execute(
             """
@@ -274,7 +303,7 @@ def main() -> int:
             """
             SELECT halted_tickers
             FROM gold_marts.fct_sector_daily_summary
-            WHERE icb_industry_name = 'Financials' AND trading_date = DATE '2024-01-16'
+            WHERE icb_industry_name = 'Industrials' AND trading_date = DATE '2024-01-16'
             """
         ).fetchone()
         assert halted_sector == (1,), f"Expected halted VJC in Industrials, got {halted_sector}"
@@ -294,7 +323,7 @@ def main() -> int:
     report = {
         "status": "ok",
         "baseline_frozen_rows": len(before_freeze),
-        "vjc_resume": list(vjc_resume),
+        "vjc_resume": [v.isoformat() if isinstance(v, dt.date) else v for v in vjc_resume],
         "revisions_logged_fpt": int(rev_cnt[0]),
     }
     print(json.dumps(report, separators=(",", ":")))

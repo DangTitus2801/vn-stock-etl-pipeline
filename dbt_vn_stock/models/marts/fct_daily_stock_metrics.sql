@@ -54,6 +54,10 @@ with_lags as (
         si.volume,
         si.session_seq,
         si.first_trading_date,
+        lag(si.trading_date) over (
+            partition by si.symbol
+            order by si.trading_date
+        ) as previous_observation_date,
         lag(si.close_adj_vnd) over (
             partition by si.symbol
             order by si.trading_date
@@ -74,6 +78,7 @@ with_returns as (
         wl.low_adj_vnd,
         wl.close_adj_vnd,
         wl.volume,
+        wl.previous_observation_date,
         wl.prev_close_vnd,
         wl.first_trading_date,
         case
@@ -111,6 +116,7 @@ windowed as (
         wr.low_adj_vnd,
         wr.close_adj_vnd,
         wr.volume,
+        wr.previous_observation_date,
         wr.prev_close_vnd,
         wr.gap_sessions,
         wr.daily_return_pct,
@@ -241,6 +247,7 @@ in_scope as (
         w.low_adj_vnd,
         w.close_adj_vnd,
         w.volume,
+        w.previous_observation_date,
         w.prev_close_vnd,
         w.gap_sessions,
         w.daily_return_pct,
@@ -283,6 +290,7 @@ select
     s.low_adj_vnd,
     s.close_adj_vnd,
     s.volume,
+    s.previous_observation_date,
     s.prev_close_vnd,
     s.gap_sessions,
     s.daily_return_pct::numeric(10, 4) as daily_return_pct,
@@ -294,6 +302,10 @@ select
     s.volatility_20d_pct::numeric(10, 4) as volatility_20d_pct,
     s.high_52w_vnd::numeric(18, 2) as high_52w_vnd,
     s.low_52w_vnd::numeric(18, 2) as low_52w_vnd,
+    case
+        when s.high_52w_vnd is not null and s.high_52w_vnd > 0
+            then round(((s.close_adj_vnd / s.high_52w_vnd - 1) * 100)::numeric, 4)
+    end::numeric(10, 4) as drawdown_52w_pct,
     s.volume_ratio_20d::numeric(10, 4) as volume_ratio_20d,
     s.turnover_proxy_vnd::numeric(24, 2) as turnover_proxy_vnd,
     fx.usd_vnd_rate,
@@ -307,10 +319,10 @@ select
     end::numeric(24, 2) as turnover_proxy_usd,
     coalesce(fx.is_forward_filled, false) as fx_is_forward_filled,
     coalesce(mem.symbol is not null, false) as is_vn30_member_on_date,
-    idx.benchmark_return_pct,
+    idx.daily_return_pct as benchmark_return_pct,
     case
-        when s.daily_return_pct is not null and idx.benchmark_return_pct is not null
-            then round((s.daily_return_pct - idx.benchmark_return_pct)::numeric, 4)
+        when s.daily_return_pct is not null and idx.daily_return_pct is not null
+            then round((s.daily_return_pct - idx.daily_return_pct)::numeric, 4)
     end::numeric(10, 4) as excess_return_vs_vnindex_pct
 from in_scope as s
 inner join {{ ref('dim_dates') }} as dt

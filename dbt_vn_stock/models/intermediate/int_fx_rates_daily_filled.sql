@@ -48,7 +48,11 @@ filled as (
     select
         wa.rate_date,
         wa.usd_vnd_raw,
+        wa.eur_vnd_raw,
+        wa.usd_jpy_raw,
         wa.last_usd_vnd_date,
+        wa.last_eur_vnd_date,
+        wa.last_usd_jpy_date,
         case
             when
                 wa.last_usd_vnd_date is not null
@@ -79,10 +83,24 @@ select
         when f.usd_vnd_rate is not null and f.usd_jpy_rate is not null and f.usd_jpy_rate > 0
             then round((f.usd_vnd_rate / f.usd_jpy_rate)::numeric, 6)
     end::numeric(18, 6) as jpy_vnd_rate,
-    coalesce(f.usd_vnd_raw is null and f.usd_vnd_rate is not null, false) as is_forward_filled,
+    (
+        (f.usd_vnd_raw is null and f.usd_vnd_rate is not null)
+        or (f.eur_vnd_raw is null and f.eur_vnd_rate is not null)
+        or (f.usd_jpy_raw is null and f.usd_jpy_rate is not null)
+    ) as is_forward_filled,
     f.last_usd_vnd_date as fx_source_date,
-    case
-        when f.last_usd_vnd_date is not null
-            then (f.rate_date - f.last_usd_vnd_date)::integer
-    end as fx_staleness_days
+    greatest(
+        case
+            when f.last_usd_vnd_date is not null
+                then (f.rate_date - f.last_usd_vnd_date)::integer
+        end,
+        case
+            when f.last_eur_vnd_date is not null
+                then (f.rate_date - f.last_eur_vnd_date)::integer
+        end,
+        case
+            when f.last_usd_jpy_date is not null
+                then (f.rate_date - f.last_usd_jpy_date)::integer
+        end
+    ) as fx_staleness_days
 from filled as f

@@ -48,6 +48,39 @@ _BASE_PRICES: dict[str, Decimal] = {
     "VRE": Decimal("23500"),
 }
 
+_VN30_INDUSTRY_MAP: dict[str, tuple[str, str]] = {
+    "ACB": ("551010", "Financials"),
+    "BCM": ("601010", "Real Estate"),
+    "BID": ("551010", "Financials"),
+    "BVH": ("551010", "Financials"),
+    "CTG": ("551010", "Financials"),
+    "FPT": ("572010", "Technology"),
+    "GAS": ("591010", "Utilities"),
+    "GVR": ("512010", "Basic Materials"),
+    "HDB": ("551010", "Financials"),
+    "HPG": ("512010", "Basic Materials"),
+    "MBB": ("551010", "Financials"),
+    "MSN": ("541020", "Consumer Staples"),
+    "MWG": ("534030", "Consumer Discretionary"),
+    "PLX": ("501020", "Energy"),
+    "POW": ("591010", "Utilities"),
+    "SAB": ("541020", "Consumer Staples"),
+    "SHB": ("551010", "Financials"),
+    "SSB": ("551010", "Financials"),
+    "SSI": ("551010", "Financials"),
+    "STB": ("551010", "Financials"),
+    "TCB": ("551010", "Financials"),
+    "TPB": ("551010", "Financials"),
+    "VCB": ("551010", "Financials"),
+    "VHM": ("601010", "Real Estate"),
+    "VIB": ("551010", "Financials"),
+    "VIC": ("601010", "Real Estate"),
+    "VJC": ("524050", "Industrials"),
+    "VNM": ("541020", "Consumer Staples"),
+    "VPB": ("551010", "Financials"),
+    "VRE": ("601010", "Real Estate"),
+}
+
 
 def _trading_days(start: dt.date, end: dt.date, holidays: set[dt.date]) -> list[dt.date]:
     days: list[dt.date] = []
@@ -234,14 +267,15 @@ class FixtureProvider:
         profiles: list[CompanyProfile] = []
         for raw_sym in symbols:
             sym = raw_sym.strip().upper()
+            icb_code, icb_name = _VN30_INDUSTRY_MAP.get(sym, ("551010", "Financials"))
             profiles.append(
                 CompanyProfile(
                     symbol=sym,
                     name_vi=f"Cong ty Co phan {sym}",
                     name_en=f"{sym} Joint Stock Company",
                     exchange_code="HOSE",
-                    icb_industry_code="572010" if sym == "FPT" else "551010",
-                    icb_industry_name="Technology" if sym == "FPT" else "Financials",
+                    icb_industry_code=icb_code,
+                    icb_industry_name=icb_name,
                     source="fixture",
                     extracted_at=extracted_at,
                 )
