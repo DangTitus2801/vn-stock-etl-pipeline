@@ -3,11 +3,16 @@
 with bounds as (
     select
         date '{{ var("warmup_start_date") }}' as start_date,
-        coalesce(
+        greatest(
+            (now() at time zone 'Asia/Ho_Chi_Minh')::date,
             (
                 select max(idx.trading_date)
                 from {{ ref('stg_index_ohlcv') }} as idx
                 where idx.index_code = 'VNINDEX'
+            ),
+            (
+                select max(fx.rate_date)
+                from {{ ref('stg_fx_rates') }} as fx
             ),
             date '{{ var("history_start_date") }}'
         ) as end_date

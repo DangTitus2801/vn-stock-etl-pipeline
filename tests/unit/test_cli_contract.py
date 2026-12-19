@@ -181,6 +181,16 @@ def test_cli_backfill_rebuild_gold_and_rebuild_from_lake(
     assert rg_out == {"status": "ok", "full_refresh": True, "published": {"dim_dates": 5}}
     assert dbt_calls == [("run", "tag:gold", True), ("test", "tag:gold", False)]
 
+    # Full refresh is the default; incremental rebuild must be explicit.
+    dbt_calls.clear()
+    assert cli.main(["rebuild-gold"]) == 0
+    assert json.loads(capsys.readouterr().out.strip())["full_refresh"] is True
+    assert dbt_calls[0] == ("run", "tag:gold", True)
+    dbt_calls.clear()
+    assert cli.main(["rebuild-gold", "--no-full-refresh"]) == 0
+    assert json.loads(capsys.readouterr().out.strip())["full_refresh"] is False
+    assert dbt_calls[0] == ("run", "tag:gold", False)
+
     assert cli.main(["rebuild-from-lake", "--run-id", "replay-1"]) == 0
     rfl_out = json.loads(capsys.readouterr().out.strip())
     assert rfl_out["run_id"] == "replay-1"

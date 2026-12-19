@@ -4,6 +4,7 @@
         unique_key='stock_date_sk',
         incremental_strategy='delete+insert',
         on_schema_change='fail',
+        indexes=[{'columns': ['symbol', 'trading_date'], 'unique': True}],
         pre_hook='{{ delete_full_refresh_symbols() }}'
     )
 }}
@@ -11,6 +12,14 @@
 {% set frs = var('full_refresh_symbols', []) %}
 {% set rf = var('recompute_from_date', '') %}
 {% set lookback = var('lookback_calendar_days', 450) %}
+{% set fallback_days = var('recompute_fallback_days', 14) %}
+{% if is_incremental() %}
+    {% if rf | length > 0 %}
+        {% set rf_expr = "date '" ~ rf ~ "'" %}
+    {% else %}
+        {% set rf_expr = "coalesce((select max(prev.trading_date) - " ~ fallback_days ~ " from " ~ this ~ " as prev), date '" ~ var('history_start_date') ~ "')" %}
+    {% endif %}
+{% endif %}
 
 with scoped_input as (
     select
@@ -28,9 +37,9 @@ with scoped_input as (
         on eq.trading_date = cal.calendar_date
     left join {{ ref('int_equity_first_dates') }} as fd
         on eq.symbol = fd.symbol
-    {% if is_incremental() and (rf | length > 0) %}
+    {% if is_incremental() %}
         where (
-            eq.trading_date >= (date '{{ rf }}' - interval '{{ lookback }} days')::date
+            eq.trading_date >= ({{ rf_expr }} - interval '{{ lookback }} days')::date
             {% if frs | length > 0 %}
                 or eq.symbol in (
                     {%- for sym in frs -%}
@@ -177,7 +186,7 @@ windowed as (
                     partition by wr.symbol
                     order by wr.trading_date
                     rows between 19 preceding and current row
-                ) >= 2
+                ) = 20
                 then round(
                     stddev_samp(wr.daily_return_pct) over (
                         partition by wr.symbol
@@ -264,9 +273,9 @@ in_scope as (
     from windowed as w
     where
         w.trading_date >= date '{{ var("history_start_date") }}'
-        {% if is_incremental() and (rf | length > 0) %}
+        {% if is_incremental() %}
             and (
-                w.trading_date >= date '{{ rf }}'
+                w.trading_date >= {{ rf_expr }}
                 {% if frs | length > 0 %}
                     or w.symbol in (
                         {%- for sym in frs -%}

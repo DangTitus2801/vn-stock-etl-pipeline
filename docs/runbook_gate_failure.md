@@ -21,9 +21,9 @@ psql "$PG_DSN" -f docs/lineage_query.sql
   - If today was an official exchange holiday, append the ISO date to `dbt_vn_stock/seeds/vn_market_holidays.csv`, run `cli dbt --cmd seed`, and re-trigger the DAG run. Downstream tasks will skip cleanly with `HOLIDAY`.
   - If upstream API experienced a temporary outage, wait for stability and clear the `check_calendar` task in Airflow to retry. Note: `DATA_SOURCE_MODE=live` intentionally fails fast rather than fabricating synthetic bars.
 
-### Gate 1 Failure (`dbt_seed_and_silver_stg` failed)
+### Gate 1 Failure (`dbt_source_freshness` / `dbt_seed_and_silver_stg` failed)
 
-- **Behavior:** Downstream snapshot (`snp_company_profiles`), intermediates, Gold models, and `gold_marts` were **NOT modified**. `gold_marts` continues serving the previous verified day's data to Metabase.
+- **Behavior:** `dbt_source_freshness` verifies `bronze_raw` `_extracted_at` freshness thresholds (`warn_after: 2d`, `error_after: 4d` in live mode; skipped cleanly in `fixture` mode) before `dbt_seed_and_silver_stg` runs `dbt build --select 'resource_type:seed staging'`. Downstream snapshot (`snp_company_profiles`), intermediates, Gold models, and `gold_marts` were **NOT modified**. `gold_marts` continues serving the previous verified day's data to Metabase.
 - **Common Causes & Fixes:**
   1. `assert_no_fixture_rows_in_live`: Synthetic `_source = 'fixture'` rows landed in a live database. Delete offending rows from `bronze_raw.*` or reset schemas cleanly before running `live`.
   2. Duplicate PK or OHLC inequality (`high < close` or `close <= 0`): Query the compiled SQL failing rows directly from `silver_stg.*` and inspect the corresponding immutable Parquet file in SeaweedFS (`raw/{dataset}/...`).
@@ -36,9 +36,9 @@ psql "$PG_DSN" -f docs/lineage_query.sql
 ### Gate 3 Failure (`dbt_gold_build_and_test` failed)
 
 - **Behavior:** `gold_staging` holds the failed build; `gold_marts` remains untouched.
-- **Resolution:** Inspect failing dbt test output in task logs (including dbt unit tests in `_unit_tests.yml`, `assert_ohlc_integrity`, and `assert_fx_bounds_and_staleness`). Fix the SQL or upstream bronze row, then recover solely from Silver without re-hitting APIs:
+- **Resolution:** Inspect failing dbt test output in task logs (including dbt unit tests in `_unit_tests.yml`, `assert_ohlc_integrity`, and `assert_fx_bounds_and_staleness`). Fix the SQL or upstream bronze row, then recover solely from Silver without re-hitting APIs (`rebuild-gold` defaults to `--full-refresh`; pass `--no-full-refresh` for an incremental rebuild):
   ```bash
-  python -m vn_stock_etl.cli rebuild-gold --full-refresh
+  python -m vn_stock_etl.cli rebuild-gold
   ```
 
 ### Publish Failure (`publish_gold_marts` raises `SchemaDriftError`)

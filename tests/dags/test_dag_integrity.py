@@ -1,7 +1,8 @@
-"""Airflow 3 DagBag integrity, topology, schedule, and dw_write pool tests."""
+"""Airflow 3 DagBag integrity, topology, schedule, retries, params, and dw_write pool tests."""
 
 from __future__ import annotations
 
+import datetime as dt
 import itertools
 import os
 from pathlib import Path
@@ -20,13 +21,16 @@ _EXPECTED_TASKS = [
     "extract_market_data",
     "detect_price_revisions",
     "load_bronze",
+    "dbt_source_freshness",
     "dbt_seed_and_silver_stg",
     "dbt_snapshot_and_silver_int",
     "dbt_gold_build_and_test",
     "publish_gold_marts",
 ]
+_SOURCE_TASKS = {"check_calendar", "extract_market_data"}
 _DW_WRITE_TASKS = {
     "load_bronze",
+    "dbt_source_freshness",
     "dbt_seed_and_silver_stg",
     "dbt_snapshot_and_silver_int",
     "dbt_gold_build_and_test",
@@ -46,14 +50,20 @@ def test_dagbag_loads_vn_stock_pipeline_without_errors() -> None:
     dag = dagbag.dags["vn_stock_pipeline"]
     assert dag is not None
     assert set(dag.task_ids) == set(_EXPECTED_TASKS)
-    assert len(dag.tasks) == 10
+    assert len(dag.tasks) == 11
     assert dag.catchup is False
     assert dag.max_active_runs == 1
     assert isinstance(dag.timetable, CronTriggerTimetable)
+    assert "target_date" in dag.params
+    assert dag.params["target_date"] is None
 
     for task_id in _EXPECTED_TASKS:
         t = dag.get_task(task_id)
-        assert t.retries == 2
+        if task_id in _SOURCE_TASKS:
+            assert t.retries == 3
+            assert t.retry_delay == dt.timedelta(minutes=30)
+        else:
+            assert t.retries == 2
         if task_id in _DW_WRITE_TASKS:
             assert t.pool == "dw_write", f"{task_id} must use dw_write pool"
         else:

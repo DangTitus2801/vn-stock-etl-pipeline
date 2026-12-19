@@ -498,6 +498,8 @@ def _parse_tables(raw: str | None) -> tuple[str, ...]:
 
 def _cmd_dbt(args: argparse.Namespace) -> int:
     settings = PipelineSettings()
+    if args.cmd == "freshness":
+        return _run_source_freshness(args, settings)
     recompute_from = _parse_recompute_from(
         args.recompute_from if args.recompute_from is not None else os.getenv("RECOMPUTE_FROM_DATE")
     )
@@ -529,6 +531,29 @@ def _cmd_dbt(args: argparse.Namespace) -> int:
             "status": "ok",
         }
     )
+    return 0
+
+
+def _run_source_freshness(args: argparse.Namespace, settings: PipelineSettings) -> int:
+    """Run `dbt source freshness` on Bronze; fixture timestamps are synthetic, so skip there."""
+    select = args.select or "source:bronze_raw"
+    if settings.data_source_mode == "fixture":
+        _emit_json(
+            {
+                "command": "freshness",
+                "select": select,
+                "status": "skipped",
+                "reason": "fixture mode uses synthetic _extracted_at",
+            }
+        )
+        return 0
+    run_dbt(
+        "source freshness",
+        project_src=Path(args.project_dir),
+        select=select,
+        vars_dict=_dbt_vars(settings),
+    )
+    _emit_json({"command": "freshness", "select": select, "status": "ok"})
     return 0
 
 
@@ -734,7 +759,7 @@ def build_parser() -> argparse.ArgumentParser:
     dbt_cmd.add_argument(
         "--cmd",
         required=True,
-        choices=["seed", "run", "test", "snapshot", "build"],
+        choices=["seed", "run", "test", "snapshot", "build", "freshness"],
     )
     dbt_cmd.add_argument("--select", default=None)
     dbt_cmd.add_argument("--full-refresh", action="store_true")
@@ -766,7 +791,12 @@ def build_parser() -> argparse.ArgumentParser:
     bf.add_argument("--project-dir", default="dbt_vn_stock")
 
     rg = sub.add_parser("rebuild-gold", help="Rebuild gold_staging and publish gold_marts.")
-    rg.add_argument("--full-refresh", action="store_true")
+    rg.add_argument(
+        "--full-refresh",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Full-refresh Gold (default). Use --no-full-refresh for an incremental rebuild.",
+    )
     rg.add_argument("--recompute-from", default=None)
     rg.add_argument("--full-refresh-symbols", default=None)
     rg.add_argument("--tables", default=None)

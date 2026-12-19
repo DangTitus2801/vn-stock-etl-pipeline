@@ -10,6 +10,7 @@ from pathlib import Path
 import boto3
 import psycopg
 from botocore.config import Config
+from botocore.exceptions import ClientError
 
 from vn_stock_etl import cli
 from vn_stock_etl.config import PipelineSettings
@@ -65,8 +66,10 @@ def _clear_s3_lake() -> None:
             objs = [{"Key": obj["Key"]} for obj in page.get("Contents", []) if "Key" in obj]
             if objs:
                 s3.delete_objects(Bucket=settings.s3_bucket, Delete={"Objects": objs})
-    except Exception:
-        return
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "NoSuchBucket":
+            return
+        raise
 
 
 def main() -> int:

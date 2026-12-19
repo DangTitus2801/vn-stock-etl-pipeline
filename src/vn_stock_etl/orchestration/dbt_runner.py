@@ -39,7 +39,13 @@ def _attach_packages(packages_dir: Path, dst_packages: Path) -> None:
         shutil.copytree(packages_dir, dst_packages)
 
 
-def _exec_dbt(cmd: list[str], *, env: dict[str, str], workdir: Path) -> None:
+def _exec_dbt(
+    cmd: list[str],
+    *,
+    env: dict[str, str],
+    workdir: Path,
+    label: str | None = None,
+) -> None:
     proc = subprocess.run(
         cmd,
         env=env,
@@ -54,7 +60,8 @@ def _exec_dbt(cmd: list[str], *, env: dict[str, str], workdir: Path) -> None:
         sys.stderr.flush()
     if proc.returncode != 0:
         tail = (proc.stdout or "")[-1200:]
-        raise DbtRunnerError(f"{' '.join(cmd[:2])} failed with exit code {proc.returncode}: {tail}")
+        cmd_label = label or " ".join(cmd[:2])
+        raise DbtRunnerError(f"{cmd_label} failed with exit code {proc.returncode}: {tail}")
 
 
 def run_dbt(
@@ -68,10 +75,16 @@ def run_dbt(
     extra_args: Sequence[str] = (),
     dbt_bin: str | None = None,
 ) -> None:
-    """Copy a dbt project to a temp directory, attach packages, and invoke dbt safely."""
+    """Copy a dbt project to a temp directory, attach packages, and invoke dbt safely.
+
+    ``subcommand`` may hold several tokens, e.g. ``"source freshness"``.
+    """
     if not project_src.is_dir():
         raise DbtRunnerError(f"dbt project directory does not exist: {project_src}")
 
+    sub_tokens = subcommand.split()
+    if not sub_tokens:
+        raise DbtRunnerError("dbt subcommand must not be empty")
     executable = _resolve_dbt_bin(dbt_bin)
     env_pkg_raw = os.getenv("DBT_PACKAGES_DIR")
     resolved_pkg_dir = packages_dir or (Path(env_pkg_raw) if env_pkg_raw else None)
@@ -100,7 +113,7 @@ def run_dbt(
             and any(resolved_pkg_dir.iterdir())
         ):
             _attach_packages(resolved_pkg_dir, workdir / "dbt_packages")
-        elif (workdir / "packages.yml").is_file() and subcommand != "deps":
+        elif (workdir / "packages.yml").is_file() and sub_tokens[0] != "deps":
             _exec_dbt(
                 [
                     executable,
@@ -116,7 +129,7 @@ def run_dbt(
 
         cmd = [
             executable,
-            subcommand,
+            *sub_tokens,
             "--project-dir",
             str(workdir),
             "--profiles-dir",
@@ -130,4 +143,9 @@ def run_dbt(
             cmd.extend(["--vars", json.dumps(dict(vars_dict), separators=(",", ":"))])
         cmd.extend(extra_args)
 
-        _exec_dbt(cmd, env=env, workdir=workdir)
+        _exec_dbt(
+            cmd,
+            env=env,
+            workdir=workdir,
+            label=f"{executable} {' '.join(sub_tokens)}",
+        )

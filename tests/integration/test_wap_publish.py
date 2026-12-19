@@ -84,6 +84,17 @@ def test_wap_publish_rolls_back_all_tables_on_schema_drift(
             == 0
         )
 
+        # INCLUDING ALL copies the dbt-declared unique (symbol, trading_date) index into gold_marts
+        with psycopg.connect(dsn) as conn:
+            idx_defs = [
+                str(r[0])
+                for r in conn.execute(
+                    "SELECT indexdef FROM pg_indexes "
+                    "WHERE schemaname = 'gold_marts' AND tablename = 'fct_daily_stock_metrics'"
+                ).fetchall()
+            ]
+        assert any("UNIQUE" in d and "(symbol, trading_date)" in d for d in idx_defs), idx_defs
+
         # Introduce schema drift on fct_daily_stock_metrics and sentinel edit on dim_dates
         with psycopg.connect(dsn, autocommit=True) as conn:
             conn.execute(

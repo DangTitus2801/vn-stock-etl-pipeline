@@ -15,6 +15,18 @@ with pivoted as (
     group by fx.rate_date
 ),
 
+fx_bounds as (
+    select
+        greatest(
+            (select max(p.rate_date) from pivoted as p),
+            (
+                select max(c.calendar_date)
+                from {{ ref('int_trading_calendar') }} as c
+                where c.is_trading_day
+            )
+        ) as max_fx_date
+),
+
 joined as (
     select
         cal.calendar_date as rate_date,
@@ -22,8 +34,10 @@ joined as (
         piv.eur_vnd_raw,
         piv.usd_jpy_raw
     from {{ ref('int_trading_calendar') }} as cal
+    cross join fx_bounds as b
     left join pivoted as piv
         on cal.calendar_date = piv.rate_date
+    where cal.calendar_date <= b.max_fx_date
 ),
 
 with_anchors as (

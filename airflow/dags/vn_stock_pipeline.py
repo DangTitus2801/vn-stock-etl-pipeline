@@ -13,6 +13,18 @@ from airflow.timetables.trigger import CronTriggerTimetable
 
 _TZ_ICT = ZoneInfo("Asia/Ho_Chi_Minh")
 _ETL_CLI = "cd /opt/project && /opt/venvs/etl/bin/python -m vn_stock_etl.cli"
+# Public sources (DNSE/Yahoo/Simplize) get longer, more patient retries (plan §9).
+_SOURCE_RETRIES = 3
+_SOURCE_RETRY_DELAY = dt.timedelta(minutes=30)
+
+
+def _to_ict_date(raw_ts: dt.datetime | str | None) -> str | None:
+    if isinstance(raw_ts, str):
+        raw_ts = dt.datetime.fromisoformat(raw_ts.strip()) if raw_ts.strip() else None
+    if isinstance(raw_ts, dt.datetime):
+        aware = raw_ts if raw_ts.tzinfo is not None else raw_ts.replace(tzinfo=dt.UTC)
+        return aware.astimezone(_TZ_ICT).date().isoformat()
+    return None
 
 
 def resolve_ict_date(
@@ -21,19 +33,27 @@ def resolve_ict_date(
     data_interval_end: dt.datetime | str | None,
     logical_date: dt.datetime | str | None,
     *,
+    target_date_param: str | None = None,
+    run_after: dt.datetime | str | None = None,
     now_ict: dt.datetime | None = None,
 ) -> str:
-    """Resolve authoritative Asia/Ho_Chi_Minh target date for daily or backfill execution."""
+    """Resolve the Asia/Ho_Chi_Minh target date (F8).
+
+    Priority: `params.target_date` -> backfill `params.end_date` -> `data_interval_end`
+    -> `logical_date` -> `dag_run.run_after` -> now (ICT).
+    """
+    cleaned_target = (target_date_param or "").strip()
+    if cleaned_target:
+        return dt.date.fromisoformat(cleaned_target).isoformat()
+
     cleaned_end = (end_date_param or "").strip()
     if mode.strip().lower() == "backfill" and cleaned_end:
         return dt.date.fromisoformat(cleaned_end).isoformat()
 
-    raw_ts = logical_date or data_interval_end
-    if isinstance(raw_ts, str) and raw_ts.strip():
-        raw_ts = dt.datetime.fromisoformat(raw_ts.strip())
-    if isinstance(raw_ts, dt.datetime):
-        aware = raw_ts if raw_ts.tzinfo is not None else raw_ts.replace(tzinfo=dt.UTC)
-        return aware.astimezone(_TZ_ICT).date().isoformat()
+    for raw_ts in (data_interval_end, logical_date, run_after):
+        resolved = _to_ict_date(raw_ts)
+        if resolved is not None:
+            return resolved
 
     fallback = now_ict or dt.datetime.now(_TZ_ICT)
     return fallback.astimezone(_TZ_ICT).date().isoformat()
@@ -76,6 +96,7 @@ with DAG(
         "mode": Param("daily", enum=["daily", "backfill"], type="string"),
         "start_date": Param("2022-09-07", type="string"),
         "end_date": Param("", type="string"),
+        "target_date": Param(None, type=["null", "string"], format="date"),
         "chunk_months": Param(12, type="integer", minimum=1, maximum=36),
     },
     user_defined_macros={"resolve_ict_date": resolve_ict_date},
@@ -88,11 +109,14 @@ with DAG(
         params: dict[str, Any] = ctx["params"]
         mode = str(params.get("mode", "daily")).strip().lower()
         end_param = str(params.get("end_date", "") or "")
+        dag_run = ctx.get("dag_run")
         target_date = resolve_ict_date(
             mode,
             end_param,
             ctx.get("data_interval_end"),
             ctx.get("logical_date"),
+            target_date_param=str(params.get("target_date") or ""),
+            run_after=getattr(dag_run, "run_after", None),
         )
         return {
             "mode": mode,
@@ -107,6 +131,8 @@ with DAG(
     t_check_calendar = BashOperator(
         task_id="check_calendar",
         bash_command=f"{_ETL_CLI} check-calendar",
+        retries=_SOURCE_RETRIES,
+        retry_delay=_SOURCE_RETRY_DELAY,
         env=_common_cli_env(),
         append_env=True,
         do_xcom_push=True,
@@ -120,6 +146,8 @@ with DAG(
 
     t_extract = BashOperator(
         task_id="extract_market_data",
+        retries=_SOURCE_RETRIES,
+        retry_delay=_SOURCE_RETRY_DELAY,
         bash_command=(
             f"{_ETL_CLI} extract "
             "{% if params.mode == 'backfill' %}"
@@ -157,10 +185,20 @@ with DAG(
         do_xcom_push=True,
     )
 
+    t_freshness = BashOperator(
+        task_id="dbt_source_freshness",
+        pool="dw_write",
+        bash_command=f"{_ETL_CLI} dbt --cmd freshness --select source:bronze_raw",
+        env=_common_cli_env(),
+        append_env=True,
+        do_xcom_push=True,
+    )
+
     t_silver_stg = BashOperator(
         task_id="dbt_seed_and_silver_stg",
         pool="dw_write",
-        bash_command=(f"{_ETL_CLI} dbt --cmd seed && {_ETL_CLI} dbt --cmd build --select staging"),
+        # build on seeds runs their tests too (plain dbt seed would skip them).
+        bash_command=f"{_ETL_CLI} dbt --cmd build --select 'resource_type:seed staging'",
         env=_common_cli_env(),
         append_env=True,
         do_xcom_push=True,
@@ -217,6 +255,7 @@ with DAG(
         >> t_extract
         >> t_detect_revisions
         >> t_load_bronze
+        >> t_freshness
         >> t_silver_stg
         >> t_silver_int
         >> t_gold

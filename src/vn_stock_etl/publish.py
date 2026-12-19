@@ -101,10 +101,7 @@ def publish_gold(
                 )
 
             conn.execute(
-                sql.SQL(
-                    "CREATE TABLE IF NOT EXISTS {}.{} "
-                    "(LIKE {}.{} INCLUDING DEFAULTS INCLUDING CONSTRAINTS)"
-                ).format(
+                sql.SQL("CREATE TABLE IF NOT EXISTS {}.{} (LIKE {}.{} INCLUDING ALL)").format(
                     sql.Identifier(mart),
                     sql.Identifier(tbl),
                     sql.Identifier(stg),

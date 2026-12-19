@@ -208,3 +208,60 @@ def test_cli_dbt_validates_symbols_and_recompute_date(
             ]
         )
     assert os.environ.get("PG_DSN")
+
+
+def test_run_dbt_splits_multi_token_subcommand(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    proj = _make_fake_dbt_project(tmp_path)
+    pkg_dir = tmp_path / "pkgs"
+    (pkg_dir / "dbt_utils").mkdir(parents=True)
+    commands: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    run_dbt("source freshness", project_src=proj, packages_dir=pkg_dir, dbt_bin="dbt")
+    assert commands[0][:3] == ["dbt", "source", "freshness"]
+
+    with pytest.raises(DbtRunnerError, match="empty"):
+        run_dbt("  ", project_src=proj, packages_dir=pkg_dir, dbt_bin="dbt")
+
+
+@pytest.mark.parametrize(("mode", "expect_call"), [("live", True), ("fixture", False)])
+def test_cli_dbt_freshness_runs_live_and_skips_fixture(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+    expect_call: bool,
+) -> None:
+    proj = _make_fake_dbt_project(tmp_path)
+    monkeypatch.setenv("S3_ACCESS_KEY", "test")
+    monkeypatch.setenv("S3_SECRET_KEY", "test")
+    monkeypatch.setenv("PG_DSN", "postgresql://u:p@127.0.0.1:5432/db")
+    monkeypatch.setenv("DATA_SOURCE_MODE", mode)
+
+    calls: list[dict[str, Any]] = []
+
+    def fake_run_dbt(subcommand: str, **kwargs: Any) -> None:
+        calls.append({"subcommand": subcommand, **kwargs})
+
+    monkeypatch.setattr(cli, "run_dbt", fake_run_dbt)
+
+    rc = cli.main(["dbt", "--cmd", "freshness", "--project-dir", str(proj)])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out.strip())
+    assert out["select"] == "source:bronze_raw"
+    if expect_call:
+        assert out["status"] == "ok"
+        assert calls[0]["subcommand"] == "source freshness"
+        assert calls[0]["select"] == "source:bronze_raw"
+        assert "full_refresh" not in calls[0]
+    else:
+        assert out["status"] == "skipped"
+        assert calls == []

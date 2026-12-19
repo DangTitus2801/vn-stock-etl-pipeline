@@ -2,7 +2,7 @@ version: 2
 
 models:
   - name: dim_dates
-    description: Calendar date dimension spanning warmup and reporting horizon.
+    description: Calendar date dimension from history_start_date to the last VNINDEX/FX date plus a 30-day future horizon.
     columns:
       - name: date_key
         tests:

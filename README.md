@@ -63,11 +63,12 @@ flowchart LR
 
 ## Verified Live Execution Summary
 
-Verified end-to-end against live public APIs (`DATA_SOURCE_MODE=live`, horizon `2023-12-01` .. `2026-12-03` with 450-day warm-up from `2022-09-07`):
+Verified end-to-end against live public APIs (`DATA_SOURCE_MODE=live`, reporting horizon `2023-12-01` .. `2026-12-04` with 450-day warm-up from `2022-09-07`):
 
-- **`gold_marts.fct_daily_stock_metrics`:** `22,410` rows across all `30` VN30 symbols, `0` duplicate keys, `0` fixture rows, `100.0%` non-null `sma_200_vnd`.
-- **`gold_marts.fct_daily_index_benchmarks`:** `746` VNINDEX sessions.
-- **`gold_marts.fct_fx_rates_daily`:** `1,099` daily FX records (`dim_dates`: `1,549` rows, `dim_companies`: `30` rows).
+- **`gold_marts.fct_daily_stock_metrics`:** `22,440` rows across all `30` VN30 symbols, `0` duplicate keys (enforced via unique `(symbol, trading_date)` index), `0` fixture rows, `100.0%` non-null `sma_200_vnd`.
+- **`gold_marts.fct_daily_index_benchmarks`:** `747` VNINDEX sessions.
+- **`gold_marts.fct_fx_rates_daily`:** `1,100` daily FX records (`2023-12-01` .. `2026-12-04`).
+- **`gold_marts.dim_dates`:** `1,130` rows (`2023-12-01` .. `2027-01-03`, including 30-day future calendar horizon); **`gold_marts.dim_companies`:** `30` rows; **`gold_marts.fct_sector_daily_summary`:** `9,711` rows.
 - **Container Memory Budget (`docker stats`):** Core stack peaks at `~1.58 GiB` RSS (limit `3.0 GiB`); full stack with Metabase peaks at `~3.01 GiB` RSS (limit `4.5 GiB`).
 
 ## Quickstart
@@ -119,7 +120,8 @@ docker compose exec airflow-scheduler \
 
 ```bash
 # Recompute Gold staging and republish gold_marts from existing Silver/Bronze
-uv run python -m vn_stock_etl.cli rebuild-gold --full-refresh
+# Defaults to --full-refresh; pass --no-full-refresh for an incremental rebuild
+uv run python -m vn_stock_etl.cli rebuild-gold
 
 # Wipe recovery: replay entire Postgres warehouse from immutable SeaweedFS Parquet lake
 uv run python -m vn_stock_etl.cli rebuild-from-lake
