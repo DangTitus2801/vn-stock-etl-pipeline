@@ -96,7 +96,13 @@ docker compose --profile bi up -d --build
 ```
 
 - Airflow UI: `http://127.0.0.1:8080`
-- Metabase UI: `http://127.0.0.1:3000` (connect Postgres `vn_market_dw` with `bi_reader`)
+- Metabase UI: `http://127.0.0.1:3000` (provisioned via read-only `bi_reader` against `gold_marts`)
+
+Auto-provision the Metabase `VN30 Market Overview` dashboard (5 cards from [`docs/metabase_dashboard_queries.sql`](docs/metabase_dashboard_queries.sql)) idempotently after `gold_marts` is populated:
+
+```bash
+uv run poe bi-bootstrap
+```
 
 Trigger a full historical backfill in Airflow CLI:
 

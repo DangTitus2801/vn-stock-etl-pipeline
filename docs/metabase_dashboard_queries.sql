@@ -79,6 +79,10 @@ WHERE f.symbol IN ('FPT', 'VCB', 'HPG', 'MWG')
 ORDER BY f.symbol, f.trading_date;
 
 -- 4. FX Trend & Forward-Fill Observability (USD/VND, EUR/VND, JPY/VND)
+WITH latest_fx AS (
+    SELECT max(rate_date) AS max_date
+    FROM gold_marts.fct_fx_rates_daily
+)
 SELECT
     fx.rate_date,
     d.is_trading_day,
@@ -89,9 +93,10 @@ SELECT
     fx.fx_source_date,
     fx.fx_staleness_days
 FROM gold_marts.fct_fx_rates_daily AS fx
+INNER JOIN latest_fx AS lf
+    ON fx.rate_date >= lf.max_date - INTERVAL '180 days'
 INNER JOIN gold_marts.dim_dates AS d
     ON fx.date_key = d.date_key
-WHERE fx.rate_date >= CURRENT_DATE - INTERVAL '180 days'
 ORDER BY fx.rate_date DESC;
 
 -- 5. Sector Breadth & Halted Constituent Monitor (fct_sector_daily_summary)
