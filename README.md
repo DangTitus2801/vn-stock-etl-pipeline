@@ -1,5 +1,7 @@
 # vn-stock-etl-pipeline
 
+[![CI](https://github.com/DangTitus2801/vn-stock-etl-pipeline/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DangTitus2801/vn-stock-etl-pipeline/actions/workflows/ci.yml)
+
 Production-grade end-to-end Data Engineering platform extracting **3 years** of daily **VN30 equity OHLCV** bars, the **VNINDEX** market benchmark, **corporate reference metadata (SCD Type 2)**, and **FX rates (`USD/VND`, `EUR/VND`, `JPY/VND`)** into a replayable S3 Parquet lake, idempotent Bronze tables, dbt Medallion layers with Write-Audit-Publish (WAP) quality gates, and a read-only Metabase BI serving layer.
 
 ## Architecture
