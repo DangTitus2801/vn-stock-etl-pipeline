@@ -152,4 +152,5 @@ def test_cli_check_calendar_backfill_weekend_holiday_and_trading(
         == 0
     )
     out_tr = json.loads(capsys.readouterr().out.strip())
-    assert out_tr == {"status": "TRADING", "equity_coverage": 30}
+    # VPL and TCX were not listed yet
+    assert out_tr == {"status": "TRADING", "equity_coverage": 34}

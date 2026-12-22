@@ -2,7 +2,7 @@ version: 2
 
 models:
   - name: dim_dates
-    description: Calendar date dimension from history_start_date to the last VNINDEX/FX date plus a 30-day future horizon.
+    description: Calendar date dimension from history_start_date to the last trading/FX date plus a 30-day future horizon.
     columns:
       - name: date_key
         tests:
@@ -17,7 +17,7 @@ models:
           - not_null
 
   - name: dim_companies
-    description: Observed-history SCD Type 2 company dimension backdated to 1900-01-01.
+    description: Observed-history SCD Type 2 company dimension backdated to 1900-01-01, labelled with curated sector names.
     columns:
       - name: company_sk
         tests:
@@ -83,7 +83,7 @@ models:
           - not_null
 
   - name: fct_daily_stock_metrics
-    description: Daily VN30 equity fact table with technical indicators, FX normalization, and VNINDEX excess return.
+    description: Daily equity fact table for every ticker that has been a VN30 member since history_start_date. Filter on is_vn30_member_on_date for the basket of that day.
     tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -131,8 +131,17 @@ models:
         tests:
           - not_null
 
+  - name: stock_metric_inputs
+    description: Staging-only table of the rows and source values that fct_daily_stock_metrics must reproduce. Not published to gold_marts.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - symbol
+              - trading_date
+
   - name: fct_sector_daily_summary
-    description: Daily sector breadth, listed vs halted ticker counts, and return/turnover rollups.
+    description: Daily sector breadth, listed vs halted ticker counts, and return/turnover rollups over the VN30 members of that day.
     tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:

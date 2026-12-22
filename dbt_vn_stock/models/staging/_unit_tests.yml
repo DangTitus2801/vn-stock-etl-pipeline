@@ -1,0 +1,48 @@
+version: 2
+
+unit_tests:
+  - name: test_stg_profiles_latest_live_with_seed_fallback
+    description: Normal builds take the newest live profile and fall back to the seed for tickers without one.
+    model: stg_company_profiles
+    overrides:
+      vars:
+        warmup_start_date: "2022-09-07"
+        profile_as_of_date: ""
+    given:
+      - input: source('bronze_raw', 'raw_company_profiles')
+        rows:
+          - {symbol: "FPT", extracted_date: "2026-12-04", name_vi: "FPT", name_en: "FPT v1", exchange_code: "HOSE", icb_industry_code: "1", icb_industry_name: "X"}
+          - {symbol: "FPT", extracted_date: "2026-12-21", name_vi: "FPT", name_en: "FPT v2", exchange_code: "HOSE", icb_industry_code: "1", icb_industry_name: "X"}
+          - {symbol: "LPB", extracted_date: "2026-12-21", name_vi: "LPB", name_en: "LPB v1", exchange_code: "HOSE", icb_industry_code: "1", icb_industry_name: "X"}
+      - input: ref('vn30_constituents')
+        rows:
+          - {symbol: "FPT", company_name_vi: "FPT", company_name_en: "FPT seed", exchange_code: "HOSE", icb_industry_name: "Y"}
+          - {symbol: "LPB", company_name_vi: "LPB", company_name_en: "LPB seed", exchange_code: "HOSE", icb_industry_name: "Y"}
+          - {symbol: "VRE", company_name_vi: "VRE", company_name_en: "VRE seed", exchange_code: "HOSE", icb_industry_name: "Y"}
+    expect:
+      rows:
+        - {symbol: "FPT", observed_date: "2026-12-21", company_name_en: "FPT v2", has_live_profile: true}
+        - {symbol: "LPB", observed_date: "2026-12-21", company_name_en: "LPB v1", has_live_profile: true}
+        - {symbol: "VRE", observed_date: "2022-09-07", company_name_en: "VRE seed", has_live_profile: false}
+
+  - name: test_stg_profiles_as_of_date_replays_only_what_was_known
+    description: The lake replay sees profiles as of a past date and skips tickers that had none yet.
+    model: stg_company_profiles
+    overrides:
+      vars:
+        warmup_start_date: "2022-09-07"
+        profile_as_of_date: "2026-12-04"
+    given:
+      - input: source('bronze_raw', 'raw_company_profiles')
+        rows:
+          - {symbol: "FPT", extracted_date: "2026-12-04", name_vi: "FPT", name_en: "FPT v1", exchange_code: "HOSE", icb_industry_code: "1", icb_industry_name: "X"}
+          - {symbol: "FPT", extracted_date: "2026-12-21", name_vi: "FPT", name_en: "FPT v2", exchange_code: "HOSE", icb_industry_code: "1", icb_industry_name: "X"}
+          - {symbol: "LPB", extracted_date: "2026-12-21", name_vi: "LPB", name_en: "LPB v1", exchange_code: "HOSE", icb_industry_code: "1", icb_industry_name: "X"}
+      - input: ref('vn30_constituents')
+        rows:
+          - {symbol: "FPT", company_name_vi: "FPT", company_name_en: "FPT seed", exchange_code: "HOSE", icb_industry_name: "Y"}
+          - {symbol: "LPB", company_name_vi: "LPB", company_name_en: "LPB seed", exchange_code: "HOSE", icb_industry_name: "Y"}
+          - {symbol: "VRE", company_name_vi: "VRE", company_name_en: "VRE seed", exchange_code: "HOSE", icb_industry_name: "Y"}
+    expect:
+      rows:
+        - {symbol: "FPT", observed_date: "2026-12-04", company_name_en: "FPT v1", has_live_profile: true}

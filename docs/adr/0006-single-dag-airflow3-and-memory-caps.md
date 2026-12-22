@@ -10,8 +10,8 @@ Running Apache Airflow 3 alongside PostgreSQL 16, SeaweedFS, and Metabase locall
 ## Decision
 
 1. **Single Parameterized Airflow 3 DAG (`vn_stock_pipeline`):**
-   - Replaces dual-DAG maintenance with one 10-task DAG (`mode = daily | backfill`, `CronTriggerTimetable("0 18 * * 1-5", timezone="Asia/Ho_Chi_Minh")`, `max_active_runs = 1`, `catchup = False`).
-   - Tasks 6–10 share the single-slot `dw_write` Airflow pool (`slots=1`) to serialize warehouse mutations, while lightweight calendar/API checks sit outside the lock.
+   - Replaces dual-DAG maintenance with one 11-task DAG (`mode = daily | backfill`, `CronTriggerTimetable("0 18 * * 1-5", timezone="Asia/Ho_Chi_Minh")`, `max_active_runs = 1`, `catchup = False`).
+   - Tasks 6–11 (`load_bronze` through `publish_gold_marts`) share the single-slot `dw_write` Airflow pool (`slots=1`) to serialize warehouse mutations, while lightweight calendar/API checks sit outside the lock.
    - `resolve_ict_date` explicitly prioritizes `logical_date or data_interval_end` converted to `Asia/Ho_Chi_Minh` to prevent UTC midnight off-by-one drift on manual triggers and cron runs alike.
 2. **Read-Only Mounts & Memory Governance (`docker-compose.yml` + `dbt_runner.py`):**
    - Bind mounts `./src`, `./dbt_vn_stock`, `./airflow/dags`, and `./tests/fixtures` are mounted `:ro` inside Airflow containers.

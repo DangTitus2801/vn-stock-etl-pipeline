@@ -21,6 +21,7 @@ vars:
   warmup_start_date: "2022-09-07"
   recompute_from_date: ""
   full_refresh_symbols: []
+  profile_as_of_date: ""
   max_fx_staleness_days: 5
   lookback_calendar_days: 450
   data_source_mode: "live"

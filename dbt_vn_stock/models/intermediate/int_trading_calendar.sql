@@ -11,6 +11,10 @@ with bounds as (
                 where idx.index_code = 'VNINDEX'
             ),
             (
+                select max(eq.trading_date)
+                from {{ ref('stg_equity_ohlcv') }} as eq
+            ),
+            (
                 select max(fx.rate_date)
                 from {{ ref('stg_fx_rates') }} as fx
             ),
@@ -24,10 +28,17 @@ calendar_days as (
     cross join generate_series(start_date, end_date, interval '1 day') as gs
 ),
 
-vnindex_sessions as (
-    select distinct idx.trading_date
+-- The index feed can miss a session, so broad equity trading also proves that the market was open.
+market_sessions as (
+    select idx.trading_date
     from {{ ref('stg_index_ohlcv') }} as idx
     where idx.index_code = 'VNINDEX'
+    union
+    select eq.trading_date
+    from {{ ref('stg_equity_ohlcv') }} as eq
+    where eq.volume > 0
+    group by eq.trading_date
+    having count(*) * 2 >= (select count(*) from {{ ref('vn30_constituents') }})
 ),
 
 with_flags as (
@@ -36,12 +47,12 @@ with_flags as (
         extract(isodow from cal.calendar_date)::integer in (6, 7) as is_weekend,
         (hol.holiday_date is not null) as is_holiday,
         hol.holiday_name,
-        (vni.trading_date is not null) as is_trading_day
+        (ses.trading_date is not null) as is_trading_day
     from calendar_days as cal
     left join {{ ref('vn_market_holidays') }} as hol
         on cal.calendar_date = hol.holiday_date
-    left join vnindex_sessions as vni
-        on cal.calendar_date = vni.trading_date
+    left join market_sessions as ses
+        on cal.calendar_date = ses.trading_date
 )
 
 select

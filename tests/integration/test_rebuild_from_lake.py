@@ -2,122 +2,70 @@
 
 from __future__ import annotations
 
-import os
-import uuid
-from pathlib import Path
+from collections.abc import Sequence
+from typing import Any
 
-import boto3
 import psycopg
 import pytest
-from botocore.config import Config
 
 from vn_stock_etl import cli
 from vn_stock_etl.config import PipelineSettings
+from vn_stock_etl.domain.models import CompanyProfile
+from vn_stock_etl.extractors.fixture import FixtureProvider
+from vn_stock_etl.testing import clear_lake, reset_warehouse
 
 pytestmark = pytest.mark.integration
 
-
-def _configure_env() -> tuple[str, PipelineSettings]:
-    pw = os.getenv("ETL_WRITER_PASSWORD", "")
-    env_file = Path(".env")
-    if env_file.is_file() and not pw:
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            if line.startswith("ETL_WRITER_PASSWORD="):
-                pw = line.split("=", 1)[1].strip()
-    dsn = os.getenv("PG_DSN") or f"postgresql://etl_writer:{pw}@127.0.0.1:5432/vn_market_dw"
-    os.environ.setdefault("PG_HOST", "127.0.0.1")
-    os.environ.setdefault("PG_PORT", "5432")
-    os.environ.setdefault("PG_USER", "etl_writer")
-    os.environ["ETL_WRITER_PASSWORD"] = pw
-    os.environ.setdefault("PG_DATABASE", "vn_market_dw")
-    os.environ["PG_DSN"] = dsn
-    os.environ.setdefault("S3_ENDPOINT_URL", "http://127.0.0.1:8333")
-    settings = PipelineSettings()
-    return dsn, settings
+_STATE_QUERIES = {
+    "gold": "SELECT count(*), sum(close_adj_vnd) FROM gold_marts.fct_daily_stock_metrics",
+    "scd2": (
+        "SELECT symbol, company_name_en, observed_from_date, observed_to_date, is_current "
+        "FROM gold_marts.dim_companies ORDER BY symbol, observed_from_date"
+    ),
+    "revisions": (
+        "SELECT symbol, trading_date, run_id, old_close_vnd, new_close_vnd, rel_diff, detected_at "
+        "FROM bronze_raw.price_revision_log ORDER BY symbol, trading_date, run_id"
+    ),
+}
 
 
-def _reset_dw(dsn: str) -> None:
-    with psycopg.connect(dsn, autocommit=True) as conn:
-        for schema in (
-            "bronze_raw",
-            "silver_stg",
-            "snapshots",
-            "silver_int",
-            "gold_staging",
-            "gold_marts",
-        ):
-            conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
-            conn.execute(f"CREATE SCHEMA {schema} AUTHORIZATION etl_writer")
-        conn.execute("GRANT USAGE ON SCHEMA gold_marts TO bi_reader")
-        conn.execute(
-            "ALTER DEFAULT PRIVILEGES FOR ROLE etl_writer IN SCHEMA gold_marts "
-            "GRANT SELECT ON TABLES TO bi_reader"
-        )
+def _warehouse_state(dsn: str) -> dict[str, list[tuple[Any, ...]]]:
+    with psycopg.connect(dsn) as conn:
+        return {name: conn.execute(query).fetchall() for name, query in _STATE_QUERIES.items()}
 
 
-def _clear_s3_prefix(settings: PipelineSettings, prefix: str = "raw/") -> None:
-    s3 = boto3.client(
-        "s3",
-        endpoint_url=settings.s3_endpoint_url,
-        aws_access_key_id=settings.s3_access_key.get_secret_value(),
-        aws_secret_access_key=settings.s3_secret_key.get_secret_value(),
-        region_name="us-east-1",
-        config=Config(s3={"addressing_style": "path"}),
-    )
-    paginator = s3.get_paginator("list_objects_v2")
-    for page in paginator.paginate(Bucket=settings.s3_bucket, Prefix=prefix):
-        objs = [{"Key": obj["Key"]} for obj in page.get("Contents", []) if "Key" in obj]
-        if objs:
-            s3.delete_objects(Bucket=settings.s3_bucket, Delete={"Objects": objs})
-
-
-def test_rebuild_from_lake_reconstructs_full_dw_after_schema_wipe(
+def test_rebuild_from_lake_restores_gold_scd2_and_revision_log(
+    warehouse: str,
+    test_settings: PipelineSettings,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    dsn, settings = _configure_env()
-    _reset_dw(dsn)
+    clear_lake(test_settings)
     monkeypatch.setenv("DATA_SOURCE_MODE", "fixture")
     monkeypatch.setenv("HISTORY_START_DATE", "2024-01-02")
 
-    try:
-        _clear_s3_prefix(settings)
-        assert (
-            cli.main(
-                [
-                    "run-window",
-                    "--run-id",
-                    f"rfl-{uuid.uuid4().hex[:8]}",
-                    "--mode",
-                    "backfill",
-                    "--start",
-                    "2024-01-02",
-                    "--end",
-                    "2024-01-22",
-                    "--ingestion-date",
-                    "2024-01-22",
-                    "--as-of",
-                    "2024-01-22T18:00:00+07:00",
-                ]
-            )
-            == 0
-        )
+    def run(target: str, *extra: str) -> None:
+        argv = ["run-window", "--run-id", f"rfl-{target}", "--target-date", target]
+        assert cli.main([*argv, "--as-of", f"{target}T18:00:00+07:00", *extra]) == 0
 
-        with psycopg.connect(dsn) as conn:
-            orig_row = conn.execute(
-                "SELECT count(*), sum(close_adj_vnd) FROM gold_marts.fct_daily_stock_metrics"
-            ).fetchone()
-            assert orig_row is not None and orig_row[0] > 0
+    run("2024-01-26", "--mode", "backfill", "--start", "2024-01-02", "--end", "2024-01-26")
 
-        # Disaster wipe of entire warehouse
-        _reset_dw(dsn)
+    # The next day VCB is renamed and FPT history is restated by -3%
+    fetch_profiles = FixtureProvider.fetch_company_profiles
 
-        # Replay cleanly from SeaweedFS lake only
-        assert cli.main(["rebuild-from-lake", "--run-id", f"replay-{uuid.uuid4().hex[:8]}"]) == 0
+    def renamed(self: FixtureProvider, symbols: Sequence[str]) -> list[CompanyProfile]:
+        return [
+            p.model_copy(update={"name_en": "Renamed Bank"}) if p.symbol == "VCB" else p
+            for p in fetch_profiles(self, symbols)
+        ]
 
-        with psycopg.connect(dsn) as conn:
-            rebuilt_row = conn.execute(
-                "SELECT count(*), sum(close_adj_vnd) FROM gold_marts.fct_daily_stock_metrics"
-            ).fetchone()
-            assert rebuilt_row == orig_row
-    finally:
-        _reset_dw(dsn)
+    monkeypatch.setattr(FixtureProvider, "fetch_company_profiles", renamed)
+    run("2024-01-29", "--mode", "daily", "--fixture-scenario", "synthetic_price_revision_3pct")
+
+    before = _warehouse_state(warehouse)
+    assert len(before["scd2"]) == 37
+    assert len(before["revisions"]) > 0
+
+    # Disaster wipe of the entire warehouse, then replay from the lake only
+    reset_warehouse(test_settings)
+    assert cli.main(["rebuild-from-lake", "--run-id", "replay-1"]) == 0
+    assert _warehouse_state(warehouse) == before

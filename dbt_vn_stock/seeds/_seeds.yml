@@ -2,7 +2,7 @@ version: 2
 
 seeds:
   - name: vn30_constituents
-    description: Reference universe of the 30 VN30 HOSE constituents.
+    description: Tracked universe, i.e. every ticker that has been a VN30 member since the August 2023 review, with its curated sector.
     config:
       column_types:
         symbol: text
@@ -29,7 +29,7 @@ seeds:
           - not_null
 
   - name: vn_market_holidays
-    description: Official HOSE market holidays from 2022 through 2027.
+    description: HOSE market holidays from 2022 through 2027. The 2027 rows follow the announced public holidays; check them against the HOSE notice.
     config:
       column_types:
         holiday_date: date
@@ -48,7 +48,7 @@ seeds:
           - not_null
 
   - name: vn30_membership
-    description: Historical VN30 index constituent membership intervals across semi-annual reviews.
+    description: VN30 membership intervals (inclusive bounds) since the August 2023 review. Exactly 30 tickers are members on any later date.
     config:
       column_types:
         symbol: text
@@ -65,6 +65,10 @@ seeds:
       - name: symbol
         tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('vn30_constituents')
+                field: symbol
       - name: effective_from_date
         tests:
           - not_null

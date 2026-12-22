@@ -34,7 +34,6 @@ x-airflow-common: &airflow-common
     PG_DATABASE: vn_market_dw
     PG_USER: etl_writer
     ETL_WRITER_PASSWORD: ${ETL_WRITER_PASSWORD}
-    PG_DSN: postgresql://etl_writer:${ETL_WRITER_PASSWORD}@postgres:5432/vn_market_dw
     DLT_DATA_DIR: /tmp/dlt
     DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
     PYTHONDONTWRITEBYTECODE: "1"

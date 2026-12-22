@@ -17,8 +17,12 @@ sector_universe as (
         comp.symbol,
         comp.icb_industry_name
     from trading_days as td
+    inner join {{ ref('vn30_membership') }} as mem
+        on td.trading_date between mem.effective_from_date and mem.effective_to_date
     inner join {{ ref('dim_companies') }} as comp
-        on td.trading_date between comp.observed_from_date and comp.observed_to_date
+        on
+            mem.symbol = comp.symbol
+            and td.trading_date between comp.observed_from_date and comp.observed_to_date
 )
 
 select

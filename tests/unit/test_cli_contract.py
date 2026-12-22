@@ -11,9 +11,12 @@ from typing import Any
 import boto3
 import pytest
 from moto import mock_aws
+from pydantic import BaseModel
 
 from vn_stock_etl import cli
-from vn_stock_etl.storage.lake import AppendOnlyParquetLake
+from vn_stock_etl.domain.time import TZ_ICT
+from vn_stock_etl.orchestration.dbt_runner import DbtRunnerError
+from vn_stock_etl.storage.lake import AppendOnlyParquetLake, sanitize_run_id
 
 
 def _configure_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -53,6 +56,13 @@ def test_cli_extract_detect_revisions_and_load_bronze_contracts(
         def last_loaded_date(self, _ds: str) -> dt.date | None:
             return dt.date(2026, 12, 3)
 
+        def stored_date_ranges(self, symbols: Any) -> dict[str, tuple[dt.date, dt.date]]:
+            # LPB just joined the universe; FPT holds sessions on both sides of the usual range
+            ranges = {s: (dt.date(2022, 9, 7), dt.date(2026, 12, 3)) for s in symbols if s != "LPB"}
+            if "FPT" in ranges:
+                ranges["FPT"] = (dt.date(2022, 9, 1), dt.date(2026, 12, 11))
+            return ranges
+
         def stored_closes(
             self, _symbols: Any, _start: dt.date, _end: dt.date
         ) -> dict[tuple[str, dt.date], Decimal]:
@@ -74,8 +84,8 @@ def test_cli_extract_detect_revisions_and_load_bronze_contracts(
             self.calls.append(("reload", list(symbols)))
             return len(list(rows))
 
-        def log_revisions(self, revisions: Any, run_id: str) -> int:
-            self.calls.append(("log_revisions", len(list(revisions))))
+        def log_revisions(self, revisions: Any, run_id: str, *, detected_at: Any = None) -> int:
+            self.calls.append(("log_revisions", detected_at))
             return len(list(revisions))
 
         def record_pipeline_run(self, **kwargs: Any) -> None:
@@ -91,6 +101,13 @@ def test_cli_extract_detect_revisions_and_load_bronze_contracts(
     ext_payload = json.loads(ext_lines[0])
     assert ext_payload["window"] == ["2026-11-20", "2026-12-04"]
     assert set(ext_payload["objects"].keys()) == {"equity", "index", "fx", "profile"}
+    lake = AppendOnlyParquetLake(s3_client=s3, bucket="vn-market-lake")
+    ingested, run_id = dt.date(2026, 12, 4), "manual__2026-12-04T11:00:00+00:00"
+    daily = lake.read_run("equity", run_type="daily", ingestion_date=ingested, run_id=run_id)
+    first_dates = {
+        sym: min(r["trading_date"] for r in daily if r["symbol"] == sym) for sym in ("ACB", "LPB")
+    }
+    assert first_dates == {"ACB": dt.date(2026, 11, 20), "LPB": dt.date(2022, 9, 7)}
 
     # 2. detect-revisions (daily -> detects FPT vs 10000.00 stored)
     assert cli.main(["detect-revisions", "--as-of", "2026-12-04T18:00:00+07:00"]) == 0
@@ -99,6 +116,13 @@ def test_cli_extract_detect_revisions_and_load_bronze_contracts(
     rev_payload = json.loads(rev_lines[0])
     assert rev_payload["revised_symbols"] == ["FPT"]
     assert rev_payload["revisions"] >= 1
+    # The reload spans everything Bronze holds, even sessions after target_date
+    reloaded = lake.read_run(
+        "equity", run_type="revision_reload", ingestion_date=ingested, run_id=run_id
+    )
+    assert {r["symbol"] for r in reloaded} == {"FPT"}
+    assert min(r["trading_date"] for r in reloaded) == dt.date(2022, 9, 5)
+    assert max(r["trading_date"] for r in reloaded) == dt.date(2026, 12, 11)
 
     # 3. detect-revisions (backfill -> no-op)
     monkeypatch.setenv("RUN_TYPE", "backfill")
@@ -120,6 +144,8 @@ def test_cli_extract_detect_revisions_and_load_bronze_contracts(
     ld_rev = json.loads(capsys.readouterr().out.strip())
     assert ld_rev["reloaded"] > 0
     assert ld_rev["revisions_logged"] >= 1
+    as_of = dt.datetime(2026, 12, 4, 18, 0, tzinfo=TZ_ICT)
+    assert ("log_revisions", as_of) in fake_loader.calls
 
     # 6. backfill extract + load-bronze
     monkeypatch.setenv("RUN_TYPE", "backfill")
@@ -160,9 +186,58 @@ def test_cli_backfill_rebuild_gold_and_rebuild_from_lake(
     lake.ensure_bucket()
     monkeypatch.setattr(AppendOnlyParquetLake, "from_settings", classmethod(lambda cls, _s: lake))
 
+    # Objects written before run_id/detected_at were stored fall back to the key's values
+    class _LegacyRevision(BaseModel):
+        symbol: str
+        trading_date: dt.date
+        old_close_vnd: Decimal
+        new_close_vnd: Decimal
+        rel_diff: Decimal
+
+    class _Revision(_LegacyRevision):
+        run_id: str
+        detected_at: dt.datetime
+
+    detected = dt.datetime(2026, 12, 3, 11, 0, tzinfo=dt.UTC)
+    legacy = {
+        "symbol": "FPT",
+        "trading_date": dt.date(2026, 12, 1),
+        "old_close_vnd": Decimal("100"),
+        "new_close_vnd": Decimal("97"),
+        "rel_diff": Decimal("0.03"),
+    }
+    revisions = {
+        "r-legacy": _LegacyRevision.model_validate(legacy),
+        "r-new": _Revision.model_validate({**legacy, "run_id": "r-new", "detected_at": detected}),
+    }
+    for rid, record in revisions.items():
+        lake.write_batch(
+            "price_revisions",
+            [record],
+            run_id=rid,
+            run_type="revision_reload",
+            ingestion_date=dt.date(2026, 12, 2),
+            attempt=1,
+        )
+    logged: dict[str, dt.datetime] = {}
+    snapshot_exists = False
+
     class _FakeReplayLoader:
         def load_current(self, _ds: str, rows: Any, **_kw: Any) -> int:
             return len(list(rows))
+
+        def log_revisions(
+            self, rows: Any, run_id: str, *, detected_at: dt.datetime | None = None
+        ) -> int:
+            if detected_at is not None:
+                logged[run_id] = detected_at
+            return len(list(rows))
+
+        def has_profile_snapshot(self) -> bool:
+            return snapshot_exists
+
+        def profile_change_dates(self) -> list[dt.date]:
+            return [dt.date(2026, 12, 1), dt.date(2026, 12, 2), dt.date(2026, 12, 3)]
 
         def record_pipeline_run(self, **_kw: Any) -> None:
             return
@@ -191,10 +266,33 @@ def test_cli_backfill_rebuild_gold_and_rebuild_from_lake(
     assert json.loads(capsys.readouterr().out.strip())["full_refresh"] is False
     assert dbt_calls[0] == ("run", "tag:gold", False)
 
+    snapshot_dates: list[str] = []
+
+    def fake_replay_dbt(cmd: str, **kw: Any) -> None:
+        as_of = kw["vars_dict"].get("profile_as_of_date")
+        if as_of == "2026-12-02":
+            raise DbtRunnerError("Gate 1 failed")
+        if as_of:
+            snapshot_dates.append(as_of)
+
+    monkeypatch.setattr(cli, "run_dbt", fake_replay_dbt)
     assert cli.main(["rebuild-from-lake", "--run-id", "replay-1"]) == 0
     rfl_out = json.loads(capsys.readouterr().out.strip())
     assert rfl_out["run_id"] == "replay-1"
     assert rfl_out["published"] == {"dim_dates": 5}
+    assert rfl_out["revisions_logged"] == 2
+    assert logged == {
+        sanitize_run_id("r-legacy"): dt.datetime(2026, 12, 2, tzinfo=TZ_ICT),
+        "r-new": detected,
+    }
+    assert rfl_out["profile_snapshots"] == 2
+    assert snapshot_dates == ["2026-12-01", "2026-12-03"]
+
+    # An existing snapshot already holds the observed history and is left alone
+    snapshot_exists = True
+    assert cli.main(["rebuild-from-lake", "--run-id", "replay-2"]) == 0
+    assert json.loads(capsys.readouterr().out.strip())["profile_snapshots"] == 0
+    assert snapshot_dates == ["2026-12-01", "2026-12-03"]
 
     monkeypatch.setattr(
         cli,

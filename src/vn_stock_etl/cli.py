@@ -28,13 +28,14 @@ from vn_stock_etl.extractors.gateway import MarketDataGateway
 from vn_stock_etl.extractors.windows import extraction_window
 from vn_stock_etl.loaders.bronze import BronzeLoader
 from vn_stock_etl.loaders.revisions import PriceRevision, PriceRevisionDetector
-from vn_stock_etl.orchestration.dbt_runner import run_dbt
+from vn_stock_etl.orchestration.dbt_runner import DbtRunnerError, run_dbt
 from vn_stock_etl.publish import GOLD_TABLES, publish_gold
 from vn_stock_etl.storage.lake import AppendOnlyParquetLake
 
 _LOG = logging.getLogger("vn_stock_etl.cli")
 _HOLIDAYS_SEED_PATH = Path("dbt_vn_stock/seeds/vn_market_holidays.csv")
 _TICKER_PATTERN = re.compile(r"^[A-Z0-9]{3,4}$")
+_LAKE_RUN_PATTERN = re.compile(r"/ingestion_date=(\d{4}-\d{2}-\d{2})/run_id=([^/]+)/")
 
 
 class _RevisionLakeRecord(BaseModel):
@@ -43,6 +44,8 @@ class _RevisionLakeRecord(BaseModel):
     old_close_vnd: Decimal
     new_close_vnd: Decimal
     rel_diff: Decimal
+    run_id: str
+    detected_at: dt.datetime
 
 
 def _configure_logging() -> None:
@@ -70,6 +73,11 @@ def _parse_as_of(raw: str | None) -> dt.datetime | None:
 
 def _make_bronze_loader(settings: PipelineSettings) -> BronzeLoader:
     return BronzeLoader(pg_dsn=settings.pg_dsn.get_secret_value())
+
+
+def _run_dbt(settings: PipelineSettings, subcommand: str, **kwargs: Any) -> None:
+    """Invoke dbt against the same database that ``settings.pg_dsn`` points to."""
+    run_dbt(subcommand, connection_env=settings.dbt_env, **kwargs)
 
 
 def _resolve_common_context(args: argparse.Namespace) -> tuple[str, dt.date, dt.date, str, int]:
@@ -243,8 +251,16 @@ def _execute_extract(
         scenario=scenario,
         holidays_path=Path(args.holidays_path),
     )
+    # A ticker that just joined the universe has no Bronze rows yet, so it needs full history.
+    loaded = loader.stored_date_ranges(settings.vn30_symbols)
+    known_symbols = [s for s in settings.vn30_symbols if s in loaded]
+    new_symbols = [s for s in settings.vn30_symbols if s not in loaded]
+    equity_bars = [
+        *gateway.equity(known_symbols, eq_start, eq_end),
+        *gateway.equity(new_symbols, settings.warmup_start_date, eq_end),
+    ]
     batches: tuple[tuple[str, Sequence[BaseModel]], ...] = (
-        ("equity", gateway.equity(settings.vn30_symbols, eq_start, eq_end)),
+        ("equity", equity_bars),
         ("index", gateway.index(["VNINDEX"], idx_start, idx_end)),
         ("fx", gateway.fx(settings.fx_pairs, fx_start, fx_end)),
         ("profile", gateway.profiles(settings.vn30_symbols)),
@@ -306,7 +322,11 @@ def _execute_detect_revisions(
             scenario=scenario,
             holidays_path=Path(args.holidays_path),
         )
-        full_bars = gateway.equity(revised_symbols, settings.warmup_start_date, target_date)
+        # Cover everything Bronze holds: target_date may be older than the last loaded session.
+        ranges = loader.stored_date_ranges(revised_symbols).values()
+        reload_start = min([settings.warmup_start_date, *(lo for lo, _ in ranges)])
+        reload_end = max([target_date, *(hi for _, hi in ranges)])
+        full_bars = gateway.equity(revised_symbols, reload_start, reload_end)
         lake.write_batch(
             "equity",
             full_bars,
@@ -316,6 +336,7 @@ def _execute_detect_revisions(
             attempt=attempt,
             part=0,
         )
+        detected_at = _parse_as_of(args.as_of) or dt.datetime.now(dt.UTC)
         rev_records = [
             _RevisionLakeRecord(
                 symbol=rev.symbol,
@@ -323,6 +344,8 @@ def _execute_detect_revisions(
                 old_close_vnd=rev.old_close_vnd,
                 new_close_vnd=rev.new_close_vnd,
                 rel_diff=rev.rel_diff,
+                run_id=run_id,
+                detected_at=detected_at,
             )
             for rev in revisions
         ]
@@ -343,6 +366,19 @@ def _cmd_detect_revisions(args: argparse.Namespace) -> int:
     settings = PipelineSettings()
     _emit_json(_execute_detect_revisions(args, settings))
     return 0
+
+
+def _revisions_from_lake(rows: Sequence[dict[str, Any]]) -> list[PriceRevision]:
+    return [
+        PriceRevision(
+            symbol=str(r["symbol"]),
+            trading_date=cast(dt.date, r["trading_date"]),
+            old_close_vnd=cast(Decimal, r["old_close_vnd"]),
+            new_close_vnd=cast(Decimal, r["new_close_vnd"]),
+            rel_diff=cast(Decimal, r["rel_diff"]),
+        )
+        for r in rows
+    ]
 
 
 def _execute_load_bronze(
@@ -378,7 +414,7 @@ def _execute_load_bronze(
         )
 
     reloaded_count = 0
-    revisions_logged = 0
+    rev_rows: list[dict[str, Any]] = []
     if revised_symbols:
         reload_rows = lake.read_run(
             "equity",
@@ -398,17 +434,11 @@ def _execute_load_bronze(
             ingestion_date=ingestion_date,
             run_id=run_id,
         )
-        revisions = [
-            PriceRevision(
-                symbol=str(r["symbol"]),
-                trading_date=cast(dt.date, r["trading_date"]),
-                old_close_vnd=cast(Decimal, r["old_close_vnd"]),
-                new_close_vnd=cast(Decimal, r["new_close_vnd"]),
-                rel_diff=cast(Decimal, r["rel_diff"]),
-            )
-            for r in rev_rows
-        ]
-        revisions_logged = loader.log_revisions(revisions, run_id=run_id)
+    revisions_logged = loader.log_revisions(
+        _revisions_from_lake(rev_rows),
+        run_id=run_id,
+        detected_at=rev_rows[0].get("detected_at") if rev_rows else None,
+    )
 
     summary = {
         "rows": row_counts,
@@ -515,7 +545,8 @@ def _cmd_dbt(args: argparse.Namespace) -> int:
         full_refresh_symbols=full_refresh_symbols,
     )
 
-    run_dbt(
+    _run_dbt(
+        settings,
         args.cmd,
         project_src=Path(args.project_dir),
         select=args.select,
@@ -547,7 +578,8 @@ def _run_source_freshness(args: argparse.Namespace, settings: PipelineSettings) 
             }
         )
         return 0
-    run_dbt(
+    _run_dbt(
+        settings,
         "source freshness",
         project_src=Path(args.project_dir),
         select=select,
@@ -590,21 +622,24 @@ def _cmd_run_window(args: argparse.Namespace) -> int:
         full_refresh_symbols=revised_symbols,
     )
     project_src = Path(args.project_dir)
-    run_dbt("seed", project_src=project_src, vars_dict=vars_dict)
-    run_dbt(
+    _run_dbt(settings, "seed", project_src=project_src, vars_dict=vars_dict)
+    _run_dbt(
+        settings,
         "build",
         project_src=project_src,
         select="+tag:silver",
         vars_dict=vars_dict,
     )
-    run_dbt(
+    _run_dbt(
+        settings,
         "run",
         project_src=project_src,
         select="tag:gold",
         vars_dict=vars_dict,
         full_refresh=(run_type == "backfill"),
     )
-    run_dbt(
+    _run_dbt(
+        settings,
         "test",
         project_src=project_src,
         select="tag:gold",
@@ -637,14 +672,16 @@ def _cmd_rebuild_gold(args: argparse.Namespace) -> int:
         recompute_from=recompute_from,
         full_refresh_symbols=full_refresh_symbols,
     )
-    run_dbt(
+    _run_dbt(
+        settings,
         "run",
         project_src=Path(args.project_dir),
         select="tag:gold",
         vars_dict=vars_dict,
         full_refresh=bool(args.full_refresh),
     )
-    run_dbt(
+    _run_dbt(
+        settings,
         "test",
         project_src=Path(args.project_dir),
         select="tag:gold",
@@ -659,6 +696,53 @@ def _cmd_rebuild_gold(args: argparse.Namespace) -> int:
         }
     )
     return 0
+
+
+def _replay_price_revisions(
+    lake: AppendOnlyParquetLake, loader: BronzeLoader, replay_run_id: str
+) -> int:
+    """Restore bronze_raw.price_revision_log from the lake's price_revisions objects."""
+    logged = loader.log_revisions([], run_id=replay_run_id)  # creates the table
+    for key, rows in lake.read_dataset_objects("price_revisions"):
+        match = _LAKE_RUN_PATTERN.search(key)
+        if not rows or match is None:
+            continue
+        # Objects written before run_id/detected_at were stored only carry them in the key.
+        ingested = dt.datetime.combine(
+            dt.date.fromisoformat(match.group(1)), dt.time(), tzinfo=TZ_ICT
+        )
+        logged += loader.log_revisions(
+            _revisions_from_lake(rows),
+            run_id=str(rows[0].get("run_id") or match.group(2)),
+            detected_at=rows[0].get("detected_at") or ingested,
+        )
+    return logged
+
+
+def _replay_profile_history(
+    settings: PipelineSettings, loader: BronzeLoader, project_src: Path
+) -> int:
+    """Rebuild SCD2 company versions by snapshotting Bronze as of each profile change."""
+    if loader.has_profile_snapshot():
+        return 0
+    base_vars = _dbt_vars(settings)
+    _run_dbt(settings, "run", project_src=project_src, select="staging", vars_dict=base_vars)
+    replayed = 0
+    for as_of in loader.profile_change_dates():
+        try:
+            _run_dbt(
+                settings,
+                "build",
+                project_src=project_src,
+                select="stg_company_profiles snp_company_profiles",
+                vars_dict={**base_vars, "profile_as_of_date": as_of.isoformat()},
+            )
+        except DbtRunnerError:
+            # Gate 1 rejected this day's profiles when they were first loaded, too.
+            _LOG.warning("Skipped profile snapshot as of %s: Gate 1 failed", as_of.isoformat())
+            continue
+        replayed += 1
+    return replayed
 
 
 def _cmd_rebuild_from_lake(args: argparse.Namespace) -> int:
@@ -682,24 +766,29 @@ def _cmd_rebuild_from_lake(args: argparse.Namespace) -> int:
             run_id=run_id,
             run_type="replay",
         )
+    revisions_logged = _replay_price_revisions(lake, loader, run_id)
 
     vars_dict = _dbt_vars(settings)
     project_src = Path(args.project_dir)
-    run_dbt("seed", project_src=project_src, vars_dict=vars_dict)
-    run_dbt(
+    _run_dbt(settings, "seed", project_src=project_src, vars_dict=vars_dict)
+    profile_snapshots = _replay_profile_history(settings, loader, project_src)
+    _run_dbt(
+        settings,
         "build",
         project_src=project_src,
         select="+tag:silver",
         vars_dict=vars_dict,
     )
-    run_dbt(
+    _run_dbt(
+        settings,
         "run",
         project_src=project_src,
         select="tag:gold",
         vars_dict=vars_dict,
         full_refresh=True,
     )
-    run_dbt(
+    _run_dbt(
+        settings,
         "test",
         project_src=project_src,
         select="tag:gold",
@@ -714,7 +803,15 @@ def _cmd_rebuild_from_lake(args: argparse.Namespace) -> int:
         status="ok",
         summary={"bronze": row_counts, "published": published},
     )
-    _emit_json({"run_id": run_id, "bronze": row_counts, "published": published})
+    _emit_json(
+        {
+            "run_id": run_id,
+            "bronze": row_counts,
+            "revisions_logged": revisions_logged,
+            "profile_snapshots": profile_snapshots,
+            "published": published,
+        }
+    )
     return 0
 
 
@@ -803,7 +900,8 @@ def build_parser() -> argparse.ArgumentParser:
     rg.add_argument("--project-dir", default="dbt_vn_stock")
 
     rfl = sub.add_parser(
-        "rebuild-from-lake", help="Replay entire warehouse from immutable S3 Parquet lake."
+        "rebuild-from-lake",
+        help="Replay Bronze, SCD2 history and Gold from the immutable S3 Parquet lake.",
     )
     rfl.add_argument("--run-id", default=None)
     rfl.add_argument("--tables", default=None)

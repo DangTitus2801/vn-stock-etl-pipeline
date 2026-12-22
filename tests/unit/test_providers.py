@@ -160,10 +160,14 @@ def test_fixture_provider_deterministic_clock_halt_flat_and_revision_scenario() 
     assert all(b.trading_date != dt.date(2024, 1, 1) for b in idx_base)
     assert any(b.open_vnd == b.high_vnd == b.low_vnd == b.close_vnd for b in eq_base)
 
-    # Check VJC 15-session halt relative to VNINDEX sessions
-    idx_dates = [b.trading_date for b in idx_base]
+    # Check VJC 15-session halt, and that VNINDEX misses one session the tickers traded on
+    sessions = [b.trading_date for b in eq_base if b.symbol == "VCB"]
     vjc_dates = {b.trading_date for b in eq_base if b.symbol == "VJC"}
-    assert len(idx_dates) - len(vjc_dates) == 15
+    assert len(sessions) - len(vjc_dates) == 15
+    assert set(sessions) - {b.trading_date for b in idx_base} == {dt.date(2023, 12, 20)}
+    assert base.fetch_equity_bars(["VPL"], dt.date(2025, 5, 1), dt.date(2025, 5, 13))[
+        0
+    ].trading_date == dt.date(2025, 5, 13)
 
     # Check synthetic_price_revision_3pct scales FPT before last 20 sessions by 0.97 only
     rev = FixtureProvider(
@@ -176,8 +180,8 @@ def test_fixture_provider_deterministic_clock_halt_flat_and_revision_scenario() 
     base_map = {(b.symbol, b.trading_date): b.close_vnd for b in eq_base}
     rev_map = {(b.symbol, b.trading_date): b.close_vnd for b in eq_rev}
 
-    cutoff = idx_dates[-20]
-    for td in idx_dates:
+    cutoff = sessions[-20]
+    for td in sessions:
         if td < cutoff:
             expected = (base_map[("FPT", td)] * Decimal("0.97")).quantize(Decimal("0.01"))
             assert rev_map[("FPT", td)] == expected

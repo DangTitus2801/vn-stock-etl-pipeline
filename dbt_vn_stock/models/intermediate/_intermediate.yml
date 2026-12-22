@@ -2,7 +2,7 @@ version: 2
 
 models:
   - name: int_trading_calendar
-    description: Daily calendar spine enriched with holiday flags and monotonic VNINDEX session sequence.
+    description: Daily calendar spine with holiday flags and a monotonic session sequence. A date is a trading day when VNINDEX has a bar or at least half of the tracked tickers traded.
     columns:
       - name: calendar_date
         tests:

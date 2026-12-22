@@ -26,6 +26,7 @@ INNER JOIN latest_session AS ls
     ON f.trading_date = ls.max_date
 INNER JOIN gold_marts.dim_companies AS c
     ON f.company_sk = c.company_sk
+WHERE f.is_vn30_member_on_date
 ORDER BY f.excess_return_vs_vnindex_pct DESC NULLS LAST, f.symbol;
 
 -- 2. Sector Performance Summary (Trailing 20 Trading Sessions)
@@ -46,6 +47,7 @@ INNER JOIN recent_dates AS rd
     ON f.trading_date = rd.trading_date
 INNER JOIN gold_marts.dim_companies AS c
     ON f.company_sk = c.company_sk
+WHERE f.is_vn30_member_on_date
 GROUP BY c.icb_industry_name
 ORDER BY avg_excess_return_vs_vnindex_pct DESC NULLS LAST;
 

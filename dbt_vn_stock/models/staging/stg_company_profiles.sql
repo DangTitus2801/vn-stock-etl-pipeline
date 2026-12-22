@@ -18,6 +18,10 @@ with ranked_raw as (
             order by src.extracted_date desc, src._extracted_at desc
         ) as row_num
     from {{ source('bronze_raw', 'raw_company_profiles') }} as src
+    {% if var('profile_as_of_date', '') | length > 0 %}
+        -- Set only by rebuild-from-lake, which replays the snapshot one profile change at a time.
+        where src.extracted_date <= date '{{ var("profile_as_of_date") }}'
+    {% endif %}
 ),
 
 latest_live as (
@@ -68,3 +72,7 @@ select
 from {{ ref('vn30_constituents') }} as seed
 left join latest_live as live
     on seed.symbol = live.symbol
+{% if var('profile_as_of_date', '') | length > 0 %}
+    -- A ticker without a profile by then may not have been tracked yet, so it gets no version.
+    where live.symbol is not null
+{% endif %}

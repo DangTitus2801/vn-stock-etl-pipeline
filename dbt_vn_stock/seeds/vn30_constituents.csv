@@ -2,14 +2,18 @@ symbol,company_name_vi,company_name_en,exchange_code,icb_industry_name
 ACB,Ngan hang TMCP A Chau,Asia Commercial Joint Stock Bank,HOSE,Financials
 BCM,Tong Cong ty Dau tu va Phat trien Cong nghiep,Becamex IDC Corp,HOSE,Real Estate
 BID,Ngan hang TMCP Dau tu va Phat trien Viet Nam,Bank for Investment and Development of Vietnam,HOSE,Financials
+BSR,Cong ty Co phan Loc Hoa dau Binh Son,Binh Son Refining and Petrochemical JSC,HOSE,Energy
 BVH,Tap doan Bao Viet,Bao Viet Holdings,HOSE,Financials
 CTG,Ngan hang TMCP Cong Thuong Viet Nam,Vietnam Joint Stock Commercial Bank for Industry and Trade,HOSE,Financials
+DGC,Cong ty Co phan Tap doan Hoa chat Duc Giang,Duc Giang Chemicals Group JSC,HOSE,Basic Materials
 FPT,Cong ty Co phan FPT,FPT Corporation,HOSE,Technology
 GAS,Tong Cong ty Khi Viet Nam,PetroVietnam Gas JSC,HOSE,Utilities
 GVR,Tap doan Cong nghiep Cao su Viet Nam,Vietnam Rubber Group,HOSE,Basic Materials
 HDB,Ngan hang TMCP Phat trien TP HCM,Ho Chi Minh City Development JSC Bank,HOSE,Financials
 HPG,Cong ty Co phan Tap doan Hoa Phat,Hoa Phat Group JSC,HOSE,Basic Materials
+LPB,Ngan hang TMCP Loc Phat Viet Nam,Fortune Vietnam Joint Stock Commercial Bank,HOSE,Financials
 MBB,Ngan hang TMCP Quan doi,Military Commercial Joint Stock Bank,HOSE,Financials
+MCH,Cong ty Co phan Hang tieu dung Masan,Masan Consumer Corporation,HOSE,Consumer Staples
 MSN,Cong ty Co phan Tap doan Masan,Masan Group Corporation,HOSE,Consumer Staples
 MWG,Cong ty Co phan Dau tu The Gioi Di Dong,Mobile World Investment Corporation,HOSE,Consumer Discretionary
 PLX,Tap doan Xang dau Viet Nam,Vietnam National Petroleum Group,HOSE,Energy
@@ -20,6 +24,7 @@ SSB,Ngan hang TMCP Dong Nam A,Southeast Asia Commercial Joint Stock Bank,HOSE,Fi
 SSI,Cong ty Co phan Chung khoan SSI,SSI Securities Corporation,HOSE,Financials
 STB,Ngan hang TMCP Sai Gon Thuong Tin,Saigon Thuong Tin Commercial Joint Stock Bank,HOSE,Financials
 TCB,Ngan hang TMCP Ky Thuong Viet Nam,Vietnam Technological and Commercial Joint Stock Bank,HOSE,Financials
+TCX,Cong ty Co phan Chung khoan Ky Thuong,Techcom Securities JSC,HOSE,Financials
 TPB,Ngan hang TMCP Tien Phong,Tien Phong Commercial Joint Stock Bank,HOSE,Financials
 VCB,Ngan hang TMCP Ngoai Thuong Viet Nam,Joint Stock Commercial Bank for Foreign Trade of Vietnam,HOSE,Financials
 VHM,Cong ty Co phan Vinhomes,Vinhomes JSC,HOSE,Real Estate
@@ -28,4 +33,5 @@ VIC,Tap doan Vingroup,Vingroup Joint Stock Company,HOSE,Real Estate
 VJC,Cong ty Co phan Hang khong Vietjet,Vietjet Aviation Joint Stock Company,HOSE,Industrials
 VNM,Cong ty Co phan Sua Viet Nam,Vietnam Dairy Products JSC,HOSE,Consumer Staples
 VPB,Ngan hang TMCP Viet Nam Thinh Vuong,Vietnam Prosperity Joint Stock Commercial Bank,HOSE,Financials
+VPL,Cong ty Co phan Vinpearl,Vinpearl JSC,HOSE,Consumer Discretionary
 VRE,Cong ty Co phan Vincom Retail,Vincom Retail JSC,HOSE,Real Estate

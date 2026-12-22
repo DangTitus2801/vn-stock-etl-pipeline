@@ -6,7 +6,7 @@ import datetime as dt
 import hashlib
 import io
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin
 
@@ -236,6 +236,13 @@ class AppendOnlyParquetLake:
             out.extend(self._read_verified_object(key, part))
         return out
 
+    def read_dataset_objects(self, dataset: str) -> Iterator[tuple[str, list[dict[str, Any]]]]:
+        """Yield every verified object of a dataset as ``(key, rows)`` in key order."""
+        for key in sorted(self._list_keys(f"raw/{dataset}/")):
+            m = _ATTEMPT_PART_RE.search(key)
+            if m:
+                yield key, self._read_verified_object(key, int(m.group(2)))
+
     def read_dataset_history(
         self,
         dataset: str,
@@ -243,12 +250,8 @@ class AppendOnlyParquetLake:
     ) -> list[dict[str, Any]]:
         """Read full dataset history sorted deterministically and deduplicated by PK."""
         all_rows: list[dict[str, Any]] = []
-        for key in sorted(self._list_keys(f"raw/{dataset}/")):
-            m = _ATTEMPT_PART_RE.search(key)
-            if not m:
-                continue
-            part = int(m.group(2))
-            all_rows.extend(self._read_verified_object(key, part))
+        for _key, rows in self.read_dataset_objects(dataset):
+            all_rows.extend(rows)
 
         all_rows.sort(
             key=lambda r: (

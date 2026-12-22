@@ -74,10 +74,12 @@ def run_dbt(
     full_refresh: bool = False,
     extra_args: Sequence[str] = (),
     dbt_bin: str | None = None,
+    connection_env: Mapping[str, str] | None = None,
 ) -> None:
     """Copy a dbt project to a temp directory, attach packages, and invoke dbt safely.
 
     ``subcommand`` may hold several tokens, e.g. ``"source freshness"``.
+    ``connection_env`` overrides the inherited variables that ``profiles.yml`` reads.
     """
     if not project_src.is_dir():
         raise DbtRunnerError(f"dbt project directory does not exist: {project_src}")
@@ -102,6 +104,7 @@ def run_dbt(
         )
 
         env = os.environ.copy()
+        env.update(connection_env or {})
         env["DBT_PROFILES_DIR"] = str(workdir)
         env["DBT_TARGET_PATH"] = str(target_dir)
         env["DBT_LOG_PATH"] = str(log_dir)

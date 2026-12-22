@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import datetime as dt
-import os
 import uuid
 from decimal import Decimal
-from pathlib import Path
 
 import boto3
 import pytest
@@ -24,20 +22,10 @@ from vn_stock_etl.storage.lake import (
 pytestmark = pytest.mark.integration
 
 
-def _settings_for_seaweed() -> PipelineSettings:
-    env_file = Path(".env")
-    if env_file.is_file():
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            if "=" in line and not line.strip().startswith("#"):
-                k, v = line.split("=", 1)
-                os.environ.setdefault(k.strip(), v.strip().strip('"'))
-    os.environ.setdefault("S3_ENDPOINT_URL", "http://127.0.0.1:8333")
-    os.environ.setdefault("PG_DSN", "postgresql://u:p@127.0.0.1:5432/db")
-    return PipelineSettings()
-
-
-def test_seaweedfs_append_only_if_none_match_and_checksum_roundtrip() -> None:
-    settings = _settings_for_seaweed()
+def test_seaweedfs_append_only_if_none_match_and_checksum_roundtrip(
+    test_settings: PipelineSettings,
+) -> None:
+    settings = test_settings
     s3 = boto3.client(
         "s3",
         endpoint_url=settings.s3_endpoint_url,

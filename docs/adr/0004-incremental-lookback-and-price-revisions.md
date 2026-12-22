@@ -16,13 +16,17 @@ We solve both hazards cleanly using a dual-cutoff incremental strategy combined 
 
 1. **450-Calendar-Day Warm-up & 3-Step CTE (`fct_daily_stock_metrics`):**
    - Historical backfill ingests `450` calendar days prior to `HISTORY_START_DATE` (`2022-09-07` for `2023-12-01` start, yielding ~300+ HOSE sessions so `SMA-200` and `52-week High/Low` are populated from day one of reporting).
-   - Incremental runs read `max(date 'recompute_from_date' - interval '450 days', warmup_start_date)` in `scoped_input`, compute all rolling `LAG` and `AVG`/`MAX`/`MIN`/`STDDEV_SAMP` windows in `windowed` (requiring a full `COUNT(*) = 20` observations for `volatility_20d_pct` as well as `sma_20_vnd`), and **only then** restrict emitted target rows in `in_scope` to `trading_date >= history_start_date` and (`trading_date >= recompute_from_date` OR `symbol in full_refresh_symbols`).
+   - Incremental runs read `max(date 'recompute_from_date' - interval '450 days', warmup_start_date)` in `scoped_input`, compute all rolling `LAG` and `AVG`/`MAX`/`MIN`/`STDDEV_SAMP` windows in `windowed` (requiring a full `COUNT(*) = 20` observations for `volatility_20d_pct` as well as `sma_20_vnd`), and **only then** restrict emitted target rows in `in_scope` to `trading_date >= history_start_date` and (`trading_date >= recompute_from_date` OR the symbol has rows missing from Gold).
    - When `recompute_from_date` is omitted during an incremental build, `fct_daily_stock_metrics` falls back to `coalesce(max(trading_date) - var('recompute_fallback_days', 14), history_start_date)` from `{{ this }}` so incremental runs stay bounded to the trailing 14-day window rather than recomputing the entire history.
    - `fct_daily_stock_metrics` declares a unique index on `(symbol, trading_date)` in `gold_staging`, which `publish_gold()` copies atomically into `gold_marts` via `CREATE TABLE IF NOT EXISTS ... (LIKE ... INCLUDING ALL)`.
 2. **Automated Revision Detection (`PriceRevisionDetector`) + `pre_hook`:**
    - Daily extracts pull an overlapping 14-day lookback window and compare new close prices against `bronze_raw.raw_equity_ohlcv`.
-   - Any symbol exhibiting both `> 0.2%` relative and `> 20 VND` absolute close divergence triggers an immutable `revision_reload` Parquet write from `warmup_start_date` through `target_date`, an atomic delete+insert reload for that symbol in `bronze_raw.raw_equity_ohlcv`, an audit row in `bronze_raw.price_revision_log`, and propagation via `FULL_REFRESH_SYMBOLS_JSON`.
-   - Inside `fct_daily_stock_metrics`, `delete_full_refresh_symbols()` pre-hook deletes stale rows for revised symbols before recomputing their complete history cleanly.
+   - Any symbol exhibiting both `> 0.2%` relative and `> 20 VND` absolute close divergence triggers an immutable `revision_reload` Parquet write that spans `warmup_start_date` through `target_date` plus every session Bronze already holds, an atomic delete+insert reload for that symbol in `bronze_raw.raw_equity_ohlcv`, an audit row in `bronze_raw.price_revision_log`, and propagation via `FULL_REFRESH_SYMBOLS_JSON`.
+   - `reload_symbols()` raises `ReloadCoverageError` before deleting anything when the replacement would drop stored sessions, so rerunning an old `target_date` cannot erase newer data.
+3. **State-Based Gold Reconciliation (`stock_metric_inputs` + `delete_stale_symbols()`):**
+   - `stock_metric_inputs` is a staging-only table that lists every row `fct_daily_stock_metrics` must hold, with the source values that fact copies.
+   - The pre-hook deletes each symbol passed in `full_refresh_symbols` and each symbol whose Gold rows before `recompute_from_date` disagree with that table. The model then recomputes the full history of every symbol with missing rows.
+   - Gold therefore converges on Bronze even when the run that loaded a revision failed before Gold, because the next run compares data instead of relying on the earlier run's signal. `assert_gold_matches_sources` blocks the publish if any row still disagrees.
 
 ## Considered Options
 
@@ -38,6 +42,9 @@ We solve both hazards cleanly using a dual-cutoff incremental strategy combined 
 
 | Anomaly Type | Detection Mechanism | Automated Scope |
 |---|---|---|
-| Equity split / bonus / dividend > 0.2% & > 20 VND | Overlapping 14-day `PriceRevisionDetector` | Full `warmup_start_date`..`target_date` Parquet + Bronze + Gold symbol reload |
+| Equity split / bonus / dividend > 0.2% & > 20 VND | Overlapping 14-day `PriceRevisionDetector` | Parquet + Bronze + Gold reload of the symbol's entire stored history |
+| Gold left stale by a run that failed after loading Bronze | `delete_stale_symbols()` compares Gold with `stock_metric_inputs` | Full Gold recompute of the affected symbols on the next run |
+| Ticker added to the tracked universe | No stored equity rows for the symbol | Full history from `warmup_start_date` on the next daily run |
+| `VNINDEX` session missing upstream | At least half of the tracked tickers traded | Date stays a trading session; benchmark and excess returns are `NULL` |
 | Intraday unclosed FX bar at 18:00 ICT | London-date filter in `stg_fx_rates` + `T+1` overlap | Uses `T-1` closed FX on day `T`, self-heals to actual day-`T` FX on day `T+1` |
 | Small cash dividend (< 0.2%) or > 14-day index/FX restatement | Out of automated detector window | Resolved via manual `mode=backfill` run |

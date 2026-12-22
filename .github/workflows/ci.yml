@@ -18,10 +18,10 @@ jobs:
     name: Lint, Typecheck & Unit Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           python-version: "3.12"
@@ -74,7 +74,6 @@ jobs:
       BI_READER_PASSWORD: ci_bi_password
       AIRFLOW_DB_PASSWORD: ci_airflow_password
       METABASE_DB_PASSWORD: ci_metabase_password
-      PG_DSN: postgresql://etl_writer:ci_etl_password@127.0.0.1:5432/vn_market_dw
       S3_ENDPOINT_URL: http://127.0.0.1:8333
       S3_BUCKET: vn-market-lake
       S3_ACCESS_KEY: ci_s3_access
@@ -82,7 +81,7 @@ jobs:
       DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
       DBT_PACKAGES_DIR: /tmp/dbt_packages
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Start SeaweedFS S3 with repository entrypoint
         run: |
@@ -102,7 +101,7 @@ jobs:
             bash docker/postgres/01_init.sh
 
       - name: Install uv and dependencies
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           python-version: "3.12"
@@ -135,7 +134,7 @@ jobs:
     needs: quality
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build Airflow 3 runtime image
         run: docker build -f airflow/Dockerfile -t vn-stock-etl-airflow:ci .

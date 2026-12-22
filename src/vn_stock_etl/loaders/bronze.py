@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -21,6 +21,10 @@ from vn_stock_etl.domain.time import TZ_ICT
 from vn_stock_etl.loaders.revisions import PriceRevision
 
 BronzeDataset = Literal["equity", "index", "fx", "profile"]
+
+
+class ReloadCoverageError(RuntimeError):
+    """Raised when a symbol reload would drop sessions that Bronze already holds."""
 
 
 @dataclass(frozen=True)
@@ -283,8 +287,9 @@ class BronzeLoader:
         pipeline_name: str,
         table_name: str,
         spec: BronzeTableSpec,
-        records: list[dict[str, Any]],
+        records: list[dict[str, Any]] | Iterator[Any],
         disposition: Literal["merge", "replace"],
+        recreate_table: bool = False,
     ) -> None:
         if disposition == "merge":
             resource = dlt.resource(
@@ -305,7 +310,13 @@ class BronzeLoader:
             )
 
         pipeline = self._build_pipeline(pipeline_name)
-        pipeline.run(resource)
+        if pipeline.has_pending_data:
+            # run() would load the leftovers of a failed attempt and silently ignore these records.
+            pipeline = pipeline.drop()
+        if recreate_table:
+            pipeline.run(resource, refresh="drop_sources")
+        else:
+            pipeline.run(resource)
 
     def load_current(
         self,
@@ -355,7 +366,11 @@ class BronzeLoader:
         run_id: str = "manual",
         run_type: str = "revision_reload",
     ) -> int:
-        """Atomically replace full equity history in bronze_raw for revised symbols only."""
+        """Atomically replace full equity history in bronze_raw for revised symbols only.
+
+        Raises ``ReloadCoverageError`` before touching Bronze when the replacement does not
+        span every stored session range.
+        """
         target_symbols = sorted({s.strip().upper() for s in symbols if s.strip()})
         if not target_symbols:
             return 0
@@ -373,6 +388,7 @@ class BronzeLoader:
         clean_records = [
             {k: v for k, v in rec.items() if k not in {"_part", "_row_index"}} for rec in deduped
         ]
+        self._assert_reload_coverage(clean_records, target_symbols)
         if not clean_records:
             return 0
 
@@ -397,6 +413,8 @@ class BronzeLoader:
             spec=spec,
             records=clean_records,
             disposition="replace",
+            # The table is dropped after every reload, but dlt still remembers creating it.
+            recreate_table=True,
         )
 
         with psycopg.connect(self._pg_dsn) as conn, conn.cursor() as cur:
@@ -420,6 +438,21 @@ class BronzeLoader:
             cur.execute(sql.SQL("DROP TABLE IF EXISTS bronze_raw._reload_equity_ohlcv"))
         return len(clean_records)
 
+    def _assert_reload_coverage(
+        self, records: Sequence[Mapping[str, Any]], symbols: Sequence[str]
+    ) -> None:
+        incoming: dict[str, list[dt.date]] = {}
+        for rec in records:
+            incoming.setdefault(str(rec["symbol"]), []).append(rec["trading_date"])
+        gaps = [
+            f"{sym} stored {lo}..{hi}, reload "
+            + (f"{min(incoming[sym])}..{max(incoming[sym])}" if sym in incoming else "has no rows")
+            for sym, (lo, hi) in sorted(self.stored_date_ranges(symbols).items())
+            if sym not in incoming or min(incoming[sym]) > lo or max(incoming[sym]) < hi
+        ]
+        if gaps:
+            raise ReloadCoverageError("Reload would drop stored sessions: " + "; ".join(gaps))
+
     def log_revisions(
         self,
         revisions: Sequence[PriceRevision],
@@ -427,11 +460,14 @@ class BronzeLoader:
         *,
         detected_at: dt.datetime | None = None,
     ) -> int:
-        """Idempotently record detected price revisions keyed by (symbol, trading_date, run_id)."""
-        if not revisions:
-            return 0
+        """Idempotently record detected price revisions keyed by (symbol, trading_date, run_id).
+
+        Without revisions it only makes sure that the log table exists, so queries can join it.
+        """
         ts = _normalize_utc(detected_at or dt.datetime.now(dt.UTC))
         spec = BRONZE_SCHEMAS["price_revision_log"]
+        if not revisions and self._table_exists("bronze_raw.price_revision_log"):
+            return 0
         records = [
             {
                 "symbol": rev.symbol,
@@ -448,10 +484,65 @@ class BronzeLoader:
             pipeline_name="bronze_price_revision_log",
             table_name="price_revision_log",
             spec=spec,
-            records=records,
+            records=records or iter([dlt.mark.materialize_table_schema()]),
             disposition="merge",
         )
         return len(records)
+
+    def _table_exists(self, qualified: str) -> bool:
+        with psycopg.connect(self._pg_dsn) as conn:
+            reg = conn.execute("SELECT to_regclass(%s)", (qualified,)).fetchone()
+        return reg is not None and reg[0] is not None
+
+    def stored_date_ranges(self, symbols: Sequence[str]) -> dict[str, tuple[dt.date, dt.date]]:
+        """Return first and last stored equity session per symbol; absent symbols are omitted."""
+        clean_syms = [s.strip().upper() for s in symbols if s.strip()]
+        if not clean_syms or not self._table_exists("bronze_raw.raw_equity_ohlcv"):
+            return {}
+        with psycopg.connect(self._pg_dsn) as conn:
+            rows = conn.execute(
+                "SELECT symbol, MIN(trading_date), MAX(trading_date) "
+                "FROM bronze_raw.raw_equity_ohlcv WHERE symbol = ANY(%s) GROUP BY symbol",
+                (clean_syms,),
+            ).fetchall()
+        return {str(sym): (lo, hi) for sym, lo, hi in rows}
+
+    def profile_change_dates(self) -> list[dt.date]:
+        """Return the dates on which any Bronze company profile first appeared or changed."""
+        if not self._table_exists("bronze_raw.raw_company_profiles"):
+            return []
+        with psycopg.connect(self._pg_dsn) as conn:
+            rows = conn.execute(
+                """
+                WITH versions AS (
+                    SELECT
+                        extracted_date,
+                        attrs IS DISTINCT FROM LAG(attrs) OVER (
+                            PARTITION BY symbol ORDER BY extracted_date
+                        ) AS changed
+                    FROM (
+                        SELECT
+                            symbol,
+                            extracted_date,
+                            ROW(
+                                TRIM(name_vi), TRIM(name_en), UPPER(TRIM(exchange_code)),
+                                TRIM(icb_industry_code), TRIM(icb_industry_name)
+                            )::text AS attrs
+                        FROM bronze_raw.raw_company_profiles
+                    ) AS daily
+                )
+                SELECT DISTINCT extracted_date FROM versions WHERE changed ORDER BY 1
+                """
+            ).fetchall()
+        return [r[0] for r in rows]
+
+    def has_profile_snapshot(self) -> bool:
+        """Return whether the dbt SCD2 snapshot already holds company versions."""
+        if not self._table_exists("snapshots.snp_company_profiles"):
+            return False
+        with psycopg.connect(self._pg_dsn) as conn:
+            row = conn.execute("SELECT 1 FROM snapshots.snp_company_profiles LIMIT 1").fetchone()
+        return row is not None
 
     def stored_closes(
         self,

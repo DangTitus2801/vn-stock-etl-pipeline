@@ -86,4 +86,33 @@ Empirical staleness measured across all `1,055` `VNINDEX` trading days (`2022-09
 Across `20` sequential requests at `0.25s` inter-request delay (`4` DNSE, `3` Yahoo `.VN`, `3` Yahoo FX, `10` Simplize):
 - **Success rate:** `20 / 20` HTTP `200` (`0` HTTP `429`, `0` retries needed).
 - **Latency:** min `113.8 ms`, max `1,605.4 ms`, mean `324.9 ms`.
-- **Policy:** Keep `0.25s` pacing (with exponential backoff + `Retry-After` handling via `tenacity`) during 12-month backfill chunks and daily 30-ticker runs.
+- **Policy:** Keep `0.25s` pacing (with exponential backoff + `Retry-After` handling via `tenacity`) during 12-month backfill chunks and daily 36-ticker runs.
+
+---
+
+## 5. Manually Maintained Reference Data
+
+These seeds were compiled from press coverage of HOSE and government announcements (checked `2026-12-22`), not from an official machine-readable feed.
+
+### VN30 membership (`vn30_membership.csv`)
+
+| Effective date | Joined | Left | Report |
+|---|---|---|---|
+| `2023-08-07` | SHB, SSB | NVL, PDR | [bnews.vn](https://bnews.vn/hai-co-phieu-ngan-hang-shb-ssb-vao-ro-vn30-thay-the-nvl-va-pdr/299765.html) |
+| `2024-02-05` | none | none | [vdsc.com.vn](https://data.vdsc.com.vn/2024/01/dao-danh-muc-vn30-ky-thang-12024-khong-co-thay-doi-trong-ro-chi-so-chinh-3358-1145998.htm) |
+| `2024-08-05` | none | none | [24hmoney.vn](https://24hmoney.vn/news/dao-danh-muc-vn30-ky-thang-7-2024-khong-co-thay-doi-trong-ro-chi-so-chinh-nvl-vao-danh-sach-du-phong-c1a2333279.html) |
+| `2025-02-03` | LPB | POW | [vietstock.vn](https://vietstock.vn/2025/01/dao-danh-muc-vn30-ky-thang-12025-lpb-the-cho-pow-3358-1263849.htm) |
+| `2025-08-04` | DGC | BVH | [cafef.vn](https://cafef.vn/dgc-chinh-thuc-thay-the-bvh-trong-ro-vn30-giua-luc-chi-so-lap-dinh-moi-188250716180755191.chn) |
+| `2026-02-02` | VPL | BCM | [vietstock.vn](https://vietstock.vn/2026/01/dao-danh-muc-vn30-ky-thang-12026-vpl-gia-nhap-bcm-bi-loai-ra-3358-1393781.htm) |
+| `2026-05-13` (ad hoc) | BSR | DGC | [stockbiz.vn](https://stockbiz.vn/tin-tuc/hose-gach-ten-dgc-khoi-ro-vn30-bsr-chinh-thuc-thay-the-tu-135/39832401) |
+| `2026-08-03` | MCH, TCX | PLX, TPB | [tapchikinhtetaichinh.vn](https://tapchikinhtetaichinh.vn/hose-cong-bo-danh-muc-vn30-ky-thang-7-2026-bo-sung-mch-va-tcx-161885.html) |
+
+### Market holidays (`vn_market_holidays.csv`)
+
+- `2026-01-02` and `2026-08-31` have no `VNINDEX` or equity bars upstream. `2026-11-24` is the first year of the Vietnam Culture Day holiday ([thitruongtaichinhtiente.vn](https://thitruongtaichinhtiente.vn/lich-nghi-giao-dich-chung-khoan-ngay-van-hoa-viet-nam-24-11-87209.html)).
+- The `2027` rows follow the announced public holidays ([vtcnews.vn](https://vtcnews.vn/chi-tiet-cac-ngay-nghi-le-nam-2027-ar1053141.html)), including the new `27/7` holiday ([moj.gov.vn](https://moj.gov.vn/portal/tin-tuc/chi-tiet/bo-sung-2-ngay-nghi-uoc-huong-nguyen-luong-toy2w9952f.html)). Check them against the HOSE trading calendar once it is published.
+- `warn_holiday_seed_mismatch` lists weekdays without a session that the seed does not explain, and seeded holidays that traded.
+
+### `VNINDEX` gaps
+
+The index endpoint has no bar for `2023-04-07` and `2024-08-12`, although the equity endpoint does. Those dates stay trading sessions, and their benchmark return is `NULL` instead of an invented value.

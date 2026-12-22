@@ -5,23 +5,28 @@
         incremental_strategy='delete+insert',
         on_schema_change='fail',
         indexes=[{'columns': ['symbol', 'trading_date'], 'unique': True}],
-        pre_hook='{{ delete_full_refresh_symbols() }}'
+        pre_hook='{{ delete_stale_symbols() }}'
     )
 }}
 
-{% set frs = var('full_refresh_symbols', []) %}
-{% set rf = var('recompute_from_date', '') %}
+-- depends_on: {{ ref('stock_metric_inputs') }}
+
 {% set lookback = var('lookback_calendar_days', 450) %}
-{% set fallback_days = var('recompute_fallback_days', 14) %}
+
+with
 {% if is_incremental() %}
-    {% if rf | length > 0 %}
-        {% set rf_expr = "date '" ~ rf ~ "'" %}
-    {% else %}
-        {% set rf_expr = "coalesce((select max(prev.trading_date) - " ~ fallback_days ~ " from " ~ this ~ " as prev), date '" ~ var('history_start_date') ~ "')" %}
-    {% endif %}
+    incomplete_symbols as (
+        select distinct src.symbol
+        from {{ ref('stock_metric_inputs') }} as src
+        left join {{ this }} as prev
+            on src.symbol = prev.symbol and src.trading_date = prev.trading_date
+        where
+            prev.symbol is null
+            and src.trading_date < {{ recompute_from_expr(this) }}
+    ),
 {% endif %}
 
-with scoped_input as (
+scoped_input as (
     select
         eq.symbol,
         eq.trading_date,
@@ -38,17 +43,9 @@ with scoped_input as (
     left join {{ ref('int_equity_first_dates') }} as fd
         on eq.symbol = fd.symbol
     {% if is_incremental() %}
-        where (
-            eq.trading_date >= ({{ rf_expr }} - interval '{{ lookback }} days')::date
-            {% if frs | length > 0 %}
-                or eq.symbol in (
-                    {%- for sym in frs -%}
-                        '{{ sym }}'
-                        {%- if not loop.last %}, {% endif -%}
-                    {%- endfor -%}
-                )
-            {% endif %}
-        )
+        where
+            eq.trading_date >= ({{ recompute_from_expr(this) }} - interval '{{ lookback }} days')::date
+            or eq.symbol in (select inc.symbol from incomplete_symbols as inc)
     {% endif %}
 ),
 
@@ -275,15 +272,8 @@ in_scope as (
         w.trading_date >= date '{{ var("history_start_date") }}'
         {% if is_incremental() %}
             and (
-                w.trading_date >= {{ rf_expr }}
-                {% if frs | length > 0 %}
-                    or w.symbol in (
-                        {%- for sym in frs -%}
-                            '{{ sym }}'
-                            {%- if not loop.last %}, {% endif -%}
-                        {%- endfor -%}
-                    )
-                {% endif %}
+                w.trading_date >= {{ recompute_from_expr(this) }}
+                or w.symbol in (select inc.symbol from incomplete_symbols as inc)
             )
         {% endif %}
 )

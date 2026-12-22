@@ -47,7 +47,9 @@ flowchart LR
 - **Exact Financial Precision:** Zero IEEE 754 `float` in financial domain models or warehouse schemas — strict `Decimal` (`Decimal128` Parquet) in Python and `NUMERIC(p, s)` in PostgreSQL.
 - **Timezone & Unit Hygiene:** Upstream DNSE prices (reported in thousand VND) are normalized to full VND via explicit unit multipliers; bar timestamps convert via `Asia/Ho_Chi_Minh` so early-morning ICT opens never shift dates under UTC servers.
 - **Closed FX Bar & Bounded Forward-Fill:** `stg_fx_rates` filters bars with `rate_date < (_extracted_at AT TIME ZONE 'Europe/London')::date` so intraday FX quotes at `18:00 ICT` never leak into analytical facts; `int_fx_rates_daily_filled` forward-fills up to `max_fx_staleness_days = 5` and never back-fills prior to the earliest observation.
-- **Automated Split / Dividend Revision Reloads:** Overlapping 14-day daily extracts compare incoming closes against `bronze_raw.raw_equity_ohlcv`; any divergence exceeding both `0.2%` and `20 VND` logs to `bronze_raw.price_revision_log`, writes an immutable `revision_reload` Parquet batch from `warmup_start_date`, reloads the ticker atomically, and passes `FULL_REFRESH_SYMBOLS_JSON` to `fct_daily_stock_metrics`.
+- **Automated Split / Dividend Revision Reloads:** Overlapping 14-day daily extracts compare incoming closes against `bronze_raw.raw_equity_ohlcv`; any divergence exceeding both `0.2%` and `20 VND` logs to `bronze_raw.price_revision_log`, writes an immutable `revision_reload` Parquet batch covering the ticker's entire stored history, reloads the ticker atomically, and passes `FULL_REFRESH_SYMBOLS_JSON` to `fct_daily_stock_metrics`.
+- **Self-Healing Gold:** Every incremental build compares `fct_daily_stock_metrics` with the sources it was built from and recomputes any ticker that is stale or incomplete, so a run that fails after loading Bronze repairs itself on the next one. `assert_gold_matches_sources` blocks the publish otherwise.
+- **Point-in-Time VN30 Universe:** All 36 tickers that have been VN30 members since `2023-12-01` are loaded, and `is_vn30_member_on_date` plus the sector mart follow the 30-stock basket of each date.
 - **Incremental Invariance (450-Day Lookback):** Incremental runs slice `[recompute_from_date - 450 days]` in `scoped_input` so `SMA-200`, `20d Volatility`, and `52-week High/Low` use full historical context before filtering emitted rows cleanly in `in_scope`.
 - **Three-Gate WAP & Schema Drift Guard:** `publish_gold()` validates `gold_staging` vs `gold_marts` column signatures via `pg_attribute` `format_type()` inside a single transaction, rolling back all tables on `SchemaDriftError`, granting `SELECT` to `bi_reader`, and executing `VACUUM (ANALYZE)` post-commit.
 - **Zero Repo Pollution:** Docker mounts source, DAGs, fixtures, and `dbt_vn_stock` strictly read-only (`:ro`). `dbt_runner.py` isolates execution in temporary directories so no `dbt_packages/`, `target/`, `logs/`, or `__pycache__/` ever enters the repository.
@@ -65,12 +67,12 @@ flowchart LR
 
 ## Verified Live Execution Summary
 
-Verified end-to-end against live public APIs (`DATA_SOURCE_MODE=live`, reporting horizon `2023-12-01` .. `2026-12-04` with 450-day warm-up from `2022-09-07`):
+Verified end-to-end by running the 11-task DAG in Airflow against live public APIs (`DATA_SOURCE_MODE=live`, daily and backfill mode, reporting horizon `2023-12-01` .. `2026-12-21` with 450-day warm-up from `2022-09-07`):
 
-- **`gold_marts.fct_daily_stock_metrics`:** `22,440` rows across all `30` VN30 symbols, `0` duplicate keys (enforced via unique `(symbol, trading_date)` index), `0` fixture rows, `100.0%` non-null `sma_200_vnd`.
-- **`gold_marts.fct_daily_index_benchmarks`:** `747` VNINDEX sessions.
-- **`gold_marts.fct_fx_rates_daily`:** `1,100` daily FX records (`2023-12-01` .. `2026-12-04`).
-- **`gold_marts.dim_dates`:** `1,130` rows (`2023-12-01` .. `2027-01-03`, including 30-day future calendar horizon); **`gold_marts.dim_companies`:** `30` rows; **`gold_marts.fct_sector_daily_summary`:** `9,711` rows.
+- **`gold_marts.fct_daily_stock_metrics`:** `26,488` rows across `36` tickers and `759` sessions with exactly `30` VN30 members in each, `0` duplicate keys (enforced via unique `(symbol, trading_date)` index), `0` fixture rows. `sma_200_vnd` is only null for the first `199` sessions of the two tickers listed in 2025 (`VPL`, `TCX`).
+- **`gold_marts.fct_daily_index_benchmarks`:** `758` VNINDEX sessions (`2024-08-12` is missing upstream).
+- **`gold_marts.fct_fx_rates_daily`:** `1,117` daily FX records (`2023-12-01` .. `2026-12-21`).
+- **`gold_marts.dim_dates`:** `1,147` rows (`2023-12-01` .. `2027-01-20`, including 30-day future calendar horizon); **`gold_marts.dim_companies`:** `36` rows; **`gold_marts.fct_sector_daily_summary`:** `6,831` rows (`9` sectors per session).
 - **Container Memory Budget (`docker stats`):** Core stack peaks at `~1.58 GiB` RSS (limit `3.0 GiB`); full stack with Metabase peaks at `~3.01 GiB` RSS (limit `4.5 GiB`).
 
 ## Quickstart
@@ -78,7 +80,7 @@ Verified end-to-end against live public APIs (`DATA_SOURCE_MODE=live`, reporting
 ### 1. Prerequisites & Environment
 
 - Python `3.12`, [`uv`](https://docs.astral.sh/uv/), and Docker / Docker Compose.
-- Copy `.env.example` to `.env` and populate passwords/credentials.
+- Copy `.env.example` to `.env` and populate passwords/credentials. Docker Compose, the CLI and dbt all read this one file; `PG_DSN` is optional.
 
 ```bash
 uv sync --locked --dev --extra dbt
@@ -98,8 +100,15 @@ This executes `ruff check`, `ruff format --check`, `mypy --strict src`, `sqlfluf
 docker compose --profile bi up -d --build
 ```
 
-- Airflow UI: `http://127.0.0.1:8080`
+- Airflow UI: `http://127.0.0.1:8080` (user `admin`; the password is generated on first start, see below)
 - Metabase UI: `http://127.0.0.1:3000` (provisioned via read-only `bi_reader` against `gold_marts`)
+
+Read the generated Airflow password:
+
+```bash
+docker compose exec airflow-apiserver \
+  cat /opt/airflow/logs/simple_auth_manager_passwords.json
+```
 
 Auto-provision the Metabase `VN30 Market Overview` dashboard (5 cards from [`docs/metabase_dashboard_queries.sql`](docs/metabase_dashboard_queries.sql)) idempotently after `gold_marts` is populated:
 
@@ -125,20 +134,25 @@ docker compose exec airflow-scheduler \
 # Defaults to --full-refresh; pass --no-full-refresh for an incremental rebuild
 uv run python -m vn_stock_etl.cli rebuild-gold
 
-# Wipe recovery: replay entire Postgres warehouse from immutable SeaweedFS Parquet lake
+# Wipe recovery: replay Bronze, the price revision log, SCD2 history and Gold from the Parquet lake
+# (bronze_raw.pipeline_runs is an operational log and starts empty)
 uv run python -m vn_stock_etl.cli rebuild-from-lake
 ```
 
 ## CI & Integration Testing
 
+> [!WARNING]
+> `uv run poe test-int` and `scripts/ci/assert_gold_stability.py` drop every pipeline schema and delete the raw lake of their target. They always redirect to the `vn_market_dw_test` database and the `vn-market-lake-test` bucket on the configured servers, and refuse to run against anything else. Postgres volumes created before that database existed need it [added once](docs/runbook_gate_failure.md#test-database-missing).
+
 See [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
 - **`quality`:** `uv run poe check` + LF line ending and hygiene checks.
-- **`integration`:** Runs [`uv run poe test-int`](tests/integration/) (Bronze dedup, Gate 1 snapshot blocking, SCD2 observed history, WAP schema drift rollback, `bi_reader` least-privilege grants, SeaweedFS `IfNoneMatch` + SHA-256, lineage trace, `rebuild-gold`, `rebuild-from-lake`) and [`scripts/ci/assert_gold_stability.py`](scripts/ci/assert_gold_stability.py) against live PostgreSQL 16 + SeaweedFS 4.56.
+- **`integration`:** Runs [`uv run poe test-int`](tests/integration/) (Bronze dedup, Gate 1 snapshot blocking, SCD2 observed history, WAP schema drift rollback, `bi_reader` least-privilege grants, SeaweedFS `IfNoneMatch` + SHA-256, lineage trace, price-revision self-healing, `rebuild-gold`, `rebuild-from-lake`) and [`scripts/ci/assert_gold_stability.py`](scripts/ci/assert_gold_stability.py) against live PostgreSQL 16 + SeaweedFS 4.56.
 - **`dags`:** Validates `vn_stock_pipeline` (`DagBag`, task graph, `dw_write` pools, timezone target-date resolution) inside the built Airflow 3.4.0 container.
 
 ## Analytical Limitations & Design Scope
 
-- **VN30 Constituents (Survivorship Bias):** The pipeline backcasts the current 30 VN30 constituents (`dbt_vn_stock/seeds/vn30_constituents.csv`) across the 3-year window; historical index additions/removals prior to ingestion are not modeled.
+- **VN30 Membership Is Maintained by Hand:** Membership intervals (`dbt_vn_stock/seeds/vn30_membership.csv`) come from [press reports of HOSE announcements](docs/source_contracts.md#5-manually-maintained-reference-data), because no keyless API publishes them with effective dates. A future basket change needs a [seed update](docs/runbook_gate_failure.md#vn30-basket-change).
+- **Missing `VNINDEX` Bars:** The upstream index feed skips an occasional session (`2024-08-12`). Such a date stays a trading session, but benchmark and excess returns are `NULL` for it and for the session after it.
 - **Observed-History SCD2:** Company metadata tracks changes observed from daily snapshots onward (`observed_from_date = 1900-01-01` for initial snapshots), not retrospective corporate registry filings.
 - **Turnover Proxy (`turnover_proxy_vnd` / `turnover_proxy_usd`):** Calculated as `close_adj_vnd * volume`. Because upstream split adjustments scale historical prices downward while leaving raw traded share counts intact, pre-split turnover understates historical nominal traded value.
 - **Excess Return vs VNINDEX (`excess_return_vs_vnindex_pct`):** Computed as raw `daily_return_pct - benchmark_return_pct` using price-only `VNINDEX` vs dividend-adjusted equities; this metric is neither risk-adjusted nor total-return adjusted.

@@ -67,6 +67,7 @@ def test_load_current_excludes_revised_symbols(monkeypatch: pytest.MonkeyPatch) 
     def _capture_run(res: Any, **_kwargs: Any) -> None:
         captured.extend(list(res))
 
+    fake_pipeline.has_pending_data = False
     fake_pipeline.run.side_effect = _capture_run
     monkeypatch.setattr(loader, "_build_pipeline", lambda _name: fake_pipeline)
 

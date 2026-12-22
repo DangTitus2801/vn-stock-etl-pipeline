@@ -12,6 +12,9 @@ from vn_stock_etl.domain.time import TZ_ICT
 
 _HALT_START = dt.date(2024, 1, 15)
 _FLAT_CANDLE_DATE = dt.date(2024, 1, 10)
+# The live VNINDEX feed misses whole sessions now and then (e.g. 2024-08-12).
+_INDEX_GAP_DATE = dt.date(2023, 12, 20)
+_LISTING_DATES = {"VPL": dt.date(2025, 5, 13), "TCX": dt.date(2025, 10, 21)}
 _QUANT_2 = Decimal("0.01")
 _QUANT_6 = Decimal("0.000001")
 
@@ -19,14 +22,18 @@ _BASE_PRICES: dict[str, Decimal] = {
     "ACB": Decimal("24000"),
     "BCM": Decimal("62000"),
     "BID": Decimal("46000"),
+    "BSR": Decimal("21000"),
     "BVH": Decimal("43000"),
     "CTG": Decimal("33000"),
+    "DGC": Decimal("90000"),
     "FPT": Decimal("96000"),
     "GAS": Decimal("76000"),
     "GVR": Decimal("28000"),
     "HDB": Decimal("23000"),
     "HPG": Decimal("27000"),
+    "LPB": Decimal("16000"),
     "MBB": Decimal("24500"),
+    "MCH": Decimal("120000"),
     "MSN": Decimal("71000"),
     "MWG": Decimal("52000"),
     "PLX": Decimal("39000"),
@@ -37,6 +44,7 @@ _BASE_PRICES: dict[str, Decimal] = {
     "SSI": Decimal("32000"),
     "STB": Decimal("30000"),
     "TCB": Decimal("22500"),
+    "TCX": Decimal("47000"),
     "TPB": Decimal("18000"),
     "VCB": Decimal("88000"),
     "VHM": Decimal("42000"),
@@ -45,6 +53,7 @@ _BASE_PRICES: dict[str, Decimal] = {
     "VJC": Decimal("102000"),
     "VNM": Decimal("67000"),
     "VPB": Decimal("19500"),
+    "VPL": Decimal("85000"),
     "VRE": Decimal("23500"),
 }
 
@@ -52,14 +61,18 @@ _VN30_INDUSTRY_MAP: dict[str, tuple[str, str]] = {
     "ACB": ("551010", "Financials"),
     "BCM": ("601010", "Real Estate"),
     "BID": ("551010", "Financials"),
+    "BSR": ("501020", "Energy"),
     "BVH": ("551010", "Financials"),
     "CTG": ("551010", "Financials"),
+    "DGC": ("511010", "Basic Materials"),
     "FPT": ("572010", "Technology"),
     "GAS": ("591010", "Utilities"),
     "GVR": ("512010", "Basic Materials"),
     "HDB": ("551010", "Financials"),
     "HPG": ("512010", "Basic Materials"),
+    "LPB": ("551010", "Financials"),
     "MBB": ("551010", "Financials"),
+    "MCH": ("543010", "Consumer Staples"),
     "MSN": ("541020", "Consumer Staples"),
     "MWG": ("534030", "Consumer Discretionary"),
     "PLX": ("501020", "Energy"),
@@ -70,6 +83,7 @@ _VN30_INDUSTRY_MAP: dict[str, tuple[str, str]] = {
     "SSI": ("551010", "Financials"),
     "STB": ("551010", "Financials"),
     "TCB": ("551010", "Financials"),
+    "TCX": ("551020", "Financials"),
     "TPB": ("551010", "Financials"),
     "VCB": ("551010", "Financials"),
     "VHM": ("601010", "Real Estate"),
@@ -78,6 +92,7 @@ _VN30_INDUSTRY_MAP: dict[str, tuple[str, str]] = {
     "VJC": ("524050", "Industrials"),
     "VNM": ("541020", "Consumer Staples"),
     "VPB": ("551010", "Financials"),
+    "VPL": ("533010", "Consumer Discretionary"),
     "VRE": ("601010", "Real Estate"),
 }
 
@@ -151,6 +166,8 @@ class FixtureProvider:
             sym = raw_sym.strip().upper()
             base = _BASE_PRICES.get(sym, Decimal("30000"))
             for td in sessions:
+                if td < _LISTING_DATES.get(sym, td):
+                    continue
                 if sym == "VJC" and td in self._halt_dates:
                     continue
                 close_px = (base * _day_wave(sym, td)).quantize(_QUANT_2, rounding=ROUND_HALF_UP)
@@ -201,6 +218,8 @@ class FixtureProvider:
         for raw_code in codes:
             code = raw_code.strip().upper()
             for td in sessions:
+                if td == _INDEX_GAP_DATE:
+                    continue
                 close_pts = (Decimal("1200") * _day_wave(code, td)).quantize(
                     _QUANT_2, rounding=ROUND_HALF_UP
                 )

@@ -72,6 +72,7 @@ def test_run_dbt_isolates_workdir_links_packages_and_passes_vars(
         select="+tag:silver",
         vars_dict={"recompute_from_date": "2026-12-01", "full_refresh_symbols": ["FPT"]},
         dbt_bin="/opt/venvs/dbt/bin/dbt",
+        connection_env={"PG_DATABASE": "from_settings"},
     )
 
     assert len(captured) == 1
@@ -91,6 +92,7 @@ def test_run_dbt_isolates_workdir_links_packages_and_passes_vars(
         "recompute_from_date": "2026-12-01",
         "full_refresh_symbols": ["FPT"],
     }
+    assert call["env"]["PG_DATABASE"] == "from_settings"
     assert call["env"]["DBT_PROFILES_DIR"] == str(workdir)
     assert call["env"]["DBT_TARGET_PATH"] != str(proj / "target")
     assert call["env"]["DBT_LOG_PATH"] != str(proj / "logs")
@@ -181,6 +183,7 @@ def test_cli_dbt_validates_symbols_and_recompute_date(
     assert out["full_refresh_symbols"] == ["FPT", "VCB"]
     assert calls[0]["vars_dict"]["recompute_from_date"] == "2026-11-20"
     assert calls[0]["vars_dict"]["full_refresh_symbols"] == ["FPT", "VCB"]
+    assert calls[0]["connection_env"]["PG_DATABASE"] == "db"
 
     with pytest.raises(ValueError, match="ticker"):
         cli.main(

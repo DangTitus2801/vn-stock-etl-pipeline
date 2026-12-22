@@ -7,32 +7,11 @@ import json
 import os
 from pathlib import Path
 
-import boto3
 import psycopg
-from botocore.config import Config
-from botocore.exceptions import ClientError
 
 from vn_stock_etl import cli
 from vn_stock_etl.config import PipelineSettings
-
-
-def _reset_dw(dsn: str) -> None:
-    with psycopg.connect(dsn, autocommit=True) as conn:
-        for schema in (
-            "bronze_raw",
-            "silver_stg",
-            "snapshots",
-            "silver_int",
-            "gold_staging",
-            "gold_marts",
-        ):
-            conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
-            conn.execute(f"CREATE SCHEMA {schema} AUTHORIZATION etl_writer")
-        conn.execute("GRANT USAGE ON SCHEMA gold_marts TO bi_reader")
-        conn.execute(
-            "ALTER DEFAULT PRIVILEGES FOR ROLE etl_writer IN SCHEMA gold_marts "
-            "GRANT SELECT ON TABLES TO bi_reader"
-        )
+from vn_stock_etl.testing import clear_lake, disposable_env, reset_warehouse
 
 
 def _snapshot_metrics(dsn: str, max_date: dt.date) -> dict[tuple[str, dt.date], tuple[object, ...]]:
@@ -50,36 +29,16 @@ def _snapshot_metrics(dsn: str, max_date: dt.date) -> dict[tuple[str, dt.date], 
     return {(r[0], r[1]): tuple(r[2:]) for r in rows}
 
 
-def _clear_s3_lake() -> None:
-    settings = PipelineSettings()
-    s3 = boto3.client(
-        "s3",
-        endpoint_url=settings.s3_endpoint_url,
-        aws_access_key_id=settings.s3_access_key.get_secret_value(),
-        aws_secret_access_key=settings.s3_secret_key.get_secret_value(),
-        region_name="us-east-1",
-        config=Config(s3={"addressing_style": "path"}),
-    )
-    paginator = s3.get_paginator("list_objects_v2")
-    try:
-        for page in paginator.paginate(Bucket=settings.s3_bucket, Prefix="raw/"):
-            objs = [{"Key": obj["Key"]} for obj in page.get("Contents", []) if "Key" in obj]
-            if objs:
-                s3.delete_objects(Bucket=settings.s3_bucket, Delete={"Objects": objs})
-    except ClientError as exc:
-        if exc.response.get("Error", {}).get("Code") == "NoSuchBucket":
-            return
-        raise
-
-
 def main() -> int:
-    dsn = os.environ["PG_DSN"]
+    os.environ.update(disposable_env(PipelineSettings()))
     os.environ["DATA_SOURCE_MODE"] = "fixture"
     os.environ["HISTORY_START_DATE"] = "2023-12-01"
     os.environ["WARMUP_DAYS"] = "450"
 
-    _reset_dw(dsn)
-    _clear_s3_lake()
+    settings = PipelineSettings()
+    dsn = settings.pg_dsn.get_secret_value()
+    reset_warehouse(settings)
+    clear_lake(settings)
 
     # 1. Baseline 3-year-like warm-up + history slice (2022-09-07 .. 2024-02-29)
     assert (
@@ -102,11 +61,11 @@ def main() -> int:
     )
 
     with psycopg.connect(dsn) as conn:
-        # IT-01: 30 tickers, zero null SMA-200 from day one (exclude VJC which halts later)
+        # IT-01: every ticker listed by then (not VPL, TCX), zero null SMA-200 from day one
         sym_cnt = conn.execute(
             "SELECT count(DISTINCT symbol) FROM gold_marts.fct_daily_stock_metrics"
         ).fetchone()
-        assert sym_cnt is not None and sym_cnt[0] == 30, f"expected 30 symbols, got {sym_cnt}"
+        assert sym_cnt == (34,), f"expected 34 symbols, got {sym_cnt}"
 
         null_sma200 = conn.execute(
             """
@@ -134,6 +93,24 @@ def main() -> int:
         assert vjc_resume[3] is not None and vjc_resume[3] < vjc_resume[4], (
             f"expected previous_observation_date < trading_date: {vjc_resume}"
         )
+
+        # VNINDEX has no 2023-12-20 bar, but the market traded: only the benchmark stays unknown
+        index_gap = conn.execute(
+            """
+            SELECT d.calendar_date, d.is_trading_day, count(*), count(f.daily_return_pct),
+                   count(f.volatility_20d_pct), count(f.benchmark_return_pct)
+            FROM gold_marts.dim_dates AS d
+            INNER JOIN gold_marts.fct_daily_stock_metrics AS f ON d.date_key = f.date_key
+            WHERE d.calendar_date BETWEEN DATE '2023-12-20' AND DATE '2023-12-22'
+            GROUP BY d.calendar_date, d.is_trading_day
+            ORDER BY d.calendar_date
+            """
+        ).fetchall()
+        assert index_gap == [
+            (dt.date(2023, 12, 20), True, 34, 34, 34, 0),
+            (dt.date(2023, 12, 21), True, 34, 34, 34, 0),
+            (dt.date(2023, 12, 22), True, 34, 34, 34, 34),
+        ], f"unexpected metrics around the VNINDEX gap: {index_gap}"
 
         # Drawdown bounds & benchmark index parity checks
         dd_chk = conn.execute(
@@ -311,14 +288,23 @@ def main() -> int:
         ).fetchone()
         assert halted_sector == (1,), f"Expected halted VJC in Industrials, got {halted_sector}"
 
-        mem_cnt = conn.execute(
+        non_members = conn.execute(
             """
-            SELECT count(*)
+            SELECT array_agg(DISTINCT symbol ORDER BY symbol)
             FROM gold_marts.fct_daily_stock_metrics
-            WHERE is_vn30_member_on_date = FALSE
+            WHERE NOT is_vn30_member_on_date
             """
         ).fetchone()
-        assert mem_cnt == (0,), f"Expected all VN30 seeded symbols flagged true, got {mem_cnt}"
+        assert non_members == (["BSR", "DGC", "LPB", "MCH"],), f"unexpected: {non_members}"
+
+        basket_sizes = conn.execute(
+            """
+            SELECT DISTINCT sum(listed_tickers)
+            FROM gold_marts.fct_sector_daily_summary
+            GROUP BY trading_date
+            """
+        ).fetchall()
+        assert basket_sizes == [(30,)], f"sector mart must cover 30 members: {basket_sizes}"
 
         run_audit_cnt = conn.execute("SELECT count(*) FROM bronze_raw.pipeline_runs").fetchone()
         assert run_audit_cnt is not None and run_audit_cnt[0] >= 1

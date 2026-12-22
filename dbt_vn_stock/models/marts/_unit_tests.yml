@@ -64,6 +64,8 @@ unit_tests:
           - {symbol: "VJC", trading_date: "2024-01-12", open_adj_vnd: 100000.00, high_adj_vnd: 101000.00, low_adj_vnd: 99000.00, close_adj_vnd: 100000.00, volume: 500}
           - {symbol: "VJC", trading_date: "2024-01-16", open_adj_vnd: 102000.00, high_adj_vnd: 103000.00, low_adj_vnd: 101000.00, close_adj_vnd: 102000.00, volume: 600}
           - {symbol: "VCB", trading_date: "2024-01-15", open_adj_vnd: 88000.00, high_adj_vnd: 88000.00, low_adj_vnd: 88000.00, close_adj_vnd: 88000.00, volume: 300}
+      - input: ref('stock_metric_inputs')
+        rows: []
       - input: ref('int_trading_calendar')
         rows:
           - {calendar_date: "2024-01-12", session_seq: 10}
@@ -144,6 +146,10 @@ unit_tests:
           - {symbol: "ACB", trading_date: "2024-01-19", open_adj_vnd: 20000.00, high_adj_vnd: 20500.00, low_adj_vnd: 19500.00, close_adj_vnd: 20000.00, volume: 100}
           - {symbol: "ACB", trading_date: "2024-01-20", open_adj_vnd: 20000.00, high_adj_vnd: 20500.00, low_adj_vnd: 19500.00, close_adj_vnd: 20000.00, volume: 100}
           - {symbol: "ACB", trading_date: "2024-01-21", open_adj_vnd: 22000.00, high_adj_vnd: 22500.00, low_adj_vnd: 21500.00, close_adj_vnd: 22000.00, volume: 200}
+      - input: ref('stock_metric_inputs')
+        rows:
+          - {symbol: "ACB", trading_date: "2024-01-20"}
+          - {symbol: "ACB", trading_date: "2024-01-21"}
       - input: ref('int_trading_calendar')
         rows:
           - {calendar_date: "2024-01-01", session_seq: 1}
@@ -254,12 +260,19 @@ unit_tests:
     given:
       - input: this
         rows:
+          - {symbol: "ACB", trading_date: "2024-01-15"}
+          - {symbol: "ACB", trading_date: "2024-01-16"}
           - {symbol: "ACB", trading_date: "2024-01-31"}
       - input: ref('stg_equity_ohlcv')
         rows:
           - {symbol: "ACB", trading_date: "2024-01-15", open_adj_vnd: 20000.00, high_adj_vnd: 20500.00, low_adj_vnd: 19500.00, close_adj_vnd: 20000.00, volume: 100}
           - {symbol: "ACB", trading_date: "2024-01-16", open_adj_vnd: 20000.00, high_adj_vnd: 20500.00, low_adj_vnd: 19500.00, close_adj_vnd: 20000.00, volume: 100}
           - {symbol: "ACB", trading_date: "2024-01-17", open_adj_vnd: 20000.00, high_adj_vnd: 20500.00, low_adj_vnd: 19500.00, close_adj_vnd: 20000.00, volume: 100}
+      - input: ref('stock_metric_inputs')
+        rows:
+          - {symbol: "ACB", trading_date: "2024-01-15"}
+          - {symbol: "ACB", trading_date: "2024-01-16"}
+          - {symbol: "ACB", trading_date: "2024-01-17"}
       - input: ref('int_trading_calendar')
         rows:
           - {calendar_date: "2024-01-15", session_seq: 1}
@@ -288,3 +301,66 @@ unit_tests:
     expect:
       rows:
         - {symbol: "ACB", trading_date: "2024-01-17", daily_return_pct: 0.0000, volatility_20d_pct: null}
+
+  - name: test_fct_stock_metrics_incremental_recomputes_incomplete_symbol
+    description: FPT lost its Gold rows (revision reload or pre-hook), so its history before recompute_from_date returns; ACB does not.
+    model: fct_daily_stock_metrics
+    overrides:
+      macros:
+        is_incremental: true
+      vars:
+        history_start_date: "2024-01-01"
+        recompute_from_date: "2024-01-17"
+        full_refresh_symbols: []
+        lookback_calendar_days: 1
+    given:
+      - input: this
+        rows:
+          - {symbol: "ACB", trading_date: "2024-01-15"}
+          - {symbol: "ACB", trading_date: "2024-01-16"}
+      - input: ref('stg_equity_ohlcv')
+        rows:
+          - {symbol: "ACB", trading_date: "2024-01-15", open_adj_vnd: 100.00, high_adj_vnd: 100.00, low_adj_vnd: 100.00, close_adj_vnd: 100.00, volume: 100}
+          - {symbol: "ACB", trading_date: "2024-01-16", open_adj_vnd: 100.00, high_adj_vnd: 110.00, low_adj_vnd: 100.00, close_adj_vnd: 110.00, volume: 100}
+          - {symbol: "ACB", trading_date: "2024-01-17", open_adj_vnd: 100.00, high_adj_vnd: 121.00, low_adj_vnd: 100.00, close_adj_vnd: 121.00, volume: 100}
+          - {symbol: "FPT", trading_date: "2024-01-15", open_adj_vnd: 100.00, high_adj_vnd: 100.00, low_adj_vnd: 100.00, close_adj_vnd: 100.00, volume: 100}
+          - {symbol: "FPT", trading_date: "2024-01-16", open_adj_vnd: 100.00, high_adj_vnd: 110.00, low_adj_vnd: 100.00, close_adj_vnd: 110.00, volume: 100}
+          - {symbol: "FPT", trading_date: "2024-01-17", open_adj_vnd: 100.00, high_adj_vnd: 121.00, low_adj_vnd: 100.00, close_adj_vnd: 121.00, volume: 100}
+      - input: ref('stock_metric_inputs')
+        rows:
+          - {symbol: "ACB", trading_date: "2024-01-15"}
+          - {symbol: "ACB", trading_date: "2024-01-16"}
+          - {symbol: "ACB", trading_date: "2024-01-17"}
+          - {symbol: "FPT", trading_date: "2024-01-15"}
+          - {symbol: "FPT", trading_date: "2024-01-16"}
+          - {symbol: "FPT", trading_date: "2024-01-17"}
+      - input: ref('int_trading_calendar')
+        rows:
+          - {calendar_date: "2024-01-15", session_seq: 1}
+          - {calendar_date: "2024-01-16", session_seq: 2}
+          - {calendar_date: "2024-01-17", session_seq: 3}
+      - input: ref('int_equity_first_dates')
+        rows:
+          - {symbol: "ACB", first_trading_date: "2024-01-15"}
+          - {symbol: "FPT", first_trading_date: "2024-01-15"}
+      - input: ref('dim_dates')
+        rows:
+          - {date_key: 20240115, calendar_date: "2024-01-15"}
+          - {date_key: 20240116, calendar_date: "2024-01-16"}
+          - {date_key: 20240117, calendar_date: "2024-01-17"}
+      - input: ref('dim_companies')
+        rows:
+          - {company_sk: "acb_v1", symbol: "ACB", observed_from_date: "1900-01-01", observed_to_date: "9999-12-31"}
+          - {company_sk: "fpt_v1", symbol: "FPT", observed_from_date: "1900-01-01", observed_to_date: "9999-12-31"}
+      - input: ref('fct_fx_rates_daily')
+        rows: []
+      - input: ref('fct_daily_index_benchmarks')
+        rows: []
+      - input: ref('vn30_membership')
+        rows: []
+    expect:
+      rows:
+        - {symbol: "ACB", trading_date: "2024-01-17", daily_return_pct: 10.0000}
+        - {symbol: "FPT", trading_date: "2024-01-15", daily_return_pct: null}
+        - {symbol: "FPT", trading_date: "2024-01-16", daily_return_pct: 10.0000}
+        - {symbol: "FPT", trading_date: "2024-01-17", daily_return_pct: 10.0000}

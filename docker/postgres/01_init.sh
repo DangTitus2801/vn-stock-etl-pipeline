@@ -14,6 +14,8 @@ CREATE ROLE bi_reader WITH LOGIN PASSWORD :'bi_pw';
 CREATE DATABASE airflow_meta OWNER airflow_user;
 CREATE DATABASE metabase_app OWNER metabase_user;
 CREATE DATABASE vn_market_dw OWNER etl_writer;
+-- Integration tests wipe their warehouse, so they never run against vn_market_dw.
+CREATE DATABASE vn_market_dw_test OWNER etl_writer;
 
 \connect vn_market_dw
 
